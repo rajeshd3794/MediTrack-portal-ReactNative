@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { addPatient, getPatientByUsername } from '../db/db';
+import { addPatient } from '../db/db';
 import { useVoiceForm } from '../hooks/useVoiceForm';
 
 export default function PatientSignUp() {
@@ -55,12 +55,6 @@ export default function PatientSignUp() {
     setError('');
     
     try {
-      const existingPatient = await getPatientByUsername(username);
-      if (existingPatient) {
-        setError('Username is already taken.');
-        return;
-      }
-      
       const validDomains = ['@gmail.com', '@yahoo.com', '@outlook.com'];
       const hasValidDomain = validDomains.some(domain => email.toLowerCase().endsWith(domain));
       if (!hasValidDomain) {

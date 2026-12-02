@@ -299,6 +299,72 @@ export async function updateDoctorPasswordByEmail(email: string, newPassword: st
   if (error) throw new Error(`Cloud update failed: ${error.message}`);
 }
 
+export async function updateDoctorPassword(
+  username: string,
+  newPassword: string,
+  doctorId?: number
+): Promise<void> {
+  const cleanUsername = sanitizeInput(username);
+  const encryptedPassword = encryptPassword(newPassword);
+
+  let query = supabase
+    .from('doctors')
+    .update({ password: encryptedPassword });
+
+  if (doctorId !== undefined && doctorId !== null) {
+    query = query.eq('id', doctorId);
+  } else {
+    query = query.eq('username', cleanUsername);
+  }
+
+  const { data, error } = await query.select();
+  if (error) {
+    throw new Error(`Supabase password update failed: ${error.message}`);
+  }
+
+  if (!data || data.length === 0) {
+    const { data: fallbackData, error: fallbackError } = await supabase
+      .from('doctors')
+      .update({ password: encryptedPassword })
+      .ilike('username', cleanUsername)
+      .select();
+
+    if (fallbackError) {
+      throw new Error(`Supabase password update failed: ${fallbackError.message}`);
+    }
+    if (!fallbackData || fallbackData.length === 0) {
+      throw new Error(`Doctor "${cleanUsername}" not found in Supabase.`);
+    }
+  }
+
+  try {
+    const db = await getDb();
+    if (db) {
+      await db.runAsync('UPDATE Doctors SET password = ? WHERE username = ?', [
+        encryptedPassword,
+        cleanUsername,
+      ]);
+    }
+  } catch (localErr) {
+    console.warn('Local SQLite doctor password update skipped:', localErr);
+  }
+}
+
+export async function syncGlobalDoctors(): Promise<Doctor[]> {
+  try {
+    const db = await getDb();
+    if (db) {
+      const localDoctors = (await db.getAllAsync('SELECT * FROM Doctors')) as Doctor[];
+      for (const doc of localDoctors) {
+        await supabase.from('doctors').upsert(mapDoctorToCloud(doc), { onConflict: 'username' });
+      }
+    }
+  } catch (e) {
+    console.warn('Local-to-cloud doctor sync skipped:', e);
+  }
+  return await getAllDoctors();
+}
+
 // --- Patient Functions ---
 
 export async function addPatient(patient: Patient) {

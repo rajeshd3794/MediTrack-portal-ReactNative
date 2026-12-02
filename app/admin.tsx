@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, Platform, Alert, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { migrateLocalToCloud } from '../db/db';
 
 export default function AdminPage() {
@@ -11,18 +12,23 @@ export default function AdminPage() {
   const [lastCheck, setLastCheck] = useState(new Date().toLocaleDateString());
 
   useEffect(() => {
-    // Auth Guard: Prevent unauthorized access
-    if (Platform.OS === 'web') {
-      const session = localStorage.getItem('admin_session');
-      if (!session) {
+    // Auth Guard: Prevent unauthorized access on Web and Mobile
+    const checkSession = async () => {
+      const webSession = Platform.OS === 'web' && typeof window !== 'undefined'
+        ? window.localStorage.getItem('admin_session')
+        : null;
+      const asyncSession = await AsyncStorage.getItem('admin_session');
+      if (!webSession && !asyncSession) {
         router.replace('/admin-login');
       }
-    }
+    };
+    checkSession();
   }, []);
 
-  const handleLogout = () => {
-    if (Platform.OS === 'web') {
-      localStorage.removeItem('admin_session');
+  const handleLogout = async () => {
+    await AsyncStorage.removeItem('admin_session');
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.localStorage.removeItem('admin_session');
     }
     router.replace('/');
   };

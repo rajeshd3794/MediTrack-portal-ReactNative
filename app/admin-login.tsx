@@ -1,12 +1,15 @@
 import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, SafeAreaView, ActivityIndicator, ScrollView } from 'react-native';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { verifyAdmin } from '../db/db';
 import { useVoiceForm } from '../hooks/useVoiceForm';
 
 export default function AdminLogin() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ redirect?: string; reason?: string }>();
+  const isDoctorsListRedirect = params.redirect === '/Doctors-list' || params.reason === 'admin_required';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -55,10 +58,16 @@ export default function AdminLogin() {
       const isValid = await verifyAdmin(username, password);
       
       if (isValid) {
-        if (Platform.OS === 'web') {
-          localStorage.setItem('admin_session', 'active_' + Date.now());
+        const sessionValue = 'active_' + Date.now();
+        await AsyncStorage.setItem('admin_session', sessionValue);
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.localStorage.setItem('admin_session', sessionValue);
         }
-        router.push('/admin');
+        if (params.redirect === '/Doctors-list') {
+          router.replace('/Doctors-list');
+        } else {
+          router.push('/admin');
+        }
       } else {
         setError('Invalid admin credentials.');
       }
@@ -88,6 +97,11 @@ export default function AdminLogin() {
             </View>
 
             <View style={styles.form}>
+              {isDoctorsListRedirect ? (
+                <Text style={styles.noticeText}>
+                  🔒 Admin login is required to view the Doctors List page.
+                </Text>
+              ) : null}
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
               
               <View style={styles.inputContainer}>
@@ -239,6 +253,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     backgroundColor: '#FFF5F5',
+    padding: 12,
+    borderRadius: 8,
+  },
+  noticeText: {
+    color: '#1A365D',
+    fontSize: 14,
+    fontWeight: '600',
+    backgroundColor: '#EBF8FF',
+    borderWidth: 1,
+    borderColor: '#BEE3F8',
     padding: 12,
     borderRadius: 8,
   },

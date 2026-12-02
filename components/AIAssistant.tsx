@@ -19,6 +19,7 @@ STRICT NAVIGATION MAPPINGS:
 - Doctor Login: [[NAVIGATE: /doctor-login]]
 - Doctor Registration: [[NAVIGATE: /doctor-signup]]
 - Admin Access: [[NAVIGATE: /admin-login]]
+- Doctors List (Admin Only): NEVER navigate directly to /Doctors-list. Always inform the user that Admin login is required to view the Doctors List and output [[NAVIGATE: /admin-login?redirect=/Doctors-list&reason=admin_required]].
 - Fitness Tracking: [[NAVIGATE: /patient/hub/fitnesstrack]]
 - Wellness/Nutrition Plans: [[NAVIGATE: /patient/hub/pchs]]
 - Main Landing Page: [[NAVIGATE: /]]
@@ -56,6 +57,52 @@ export const AIAssistantChat = ({ onClose }: { onClose?: () => void }) => {
     setIsTyping(true);
 
     try {
+      const queryLower = userMsgText.toLowerCase();
+      const isAskingForDoctorsList =
+        queryLower.includes('doctors-list') ||
+        queryLower.includes('doctors list') ||
+        queryLower.includes('doctor list') ||
+        queryLower.includes('doctors records') ||
+        queryLower.includes('doctors page') ||
+        queryLower.includes('view doctors') ||
+        queryLower.includes('show doctors') ||
+        queryLower.includes('open doctors') ||
+        (queryLower.includes('doctor') &&
+          !queryLower.includes('appointment') &&
+          !queryLower.includes('login') &&
+          !queryLower.includes('sign in') &&
+          !queryLower.includes('sign up') &&
+          !queryLower.includes('signup') &&
+          !queryLower.includes('register'));
+
+      if (isAskingForDoctorsList) {
+        await AsyncStorage.removeItem('admin_session');
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          try {
+            window.localStorage.removeItem('admin_session');
+          } catch {
+            // Ignore
+          }
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now().toString(),
+            text: 'Access to the Doctors List is restricted. You must log in as an Admin to view the Doctors List. Redirecting to Admin Login...',
+            isUser: false,
+            role: 'assistant',
+          },
+        ]);
+        setTimeout(() => {
+          router.push({
+            pathname: '/admin-login',
+            params: { redirect: '/Doctors-list', reason: 'admin_required' },
+          } as any);
+        }, 900);
+        setIsTyping(false);
+        return;
+      }
+
       const currentPath = pathname;
       const loggedInUser = await AsyncStorage.getItem('logged_in_patient');
       const dynamicPrompt = getDynamicSystemPrompt(currentPath, loggedInUser);
@@ -103,9 +150,7 @@ export const AIAssistantChat = ({ onClose }: { onClose?: () => void }) => {
       if (!aiAnswer) {
         const query = userMsgText.toLowerCase();
         if (query.includes('appointment') || query.includes('book') || query.includes('schedule')) {
-          aiAnswer = "You can manage and schedule appointments in Appointments [[NAVIGATE: /appointments]] or browse doctors in Doctors List [[NAVIGATE: /Doctors-list]].";
-        } else if (query.includes('doctor')) {
-          aiAnswer = "You can view our available medical specialists in Doctors List [[NAVIGATE: /Doctors-list]].";
+          aiAnswer = "You can manage and schedule appointments in Appointments [[NAVIGATE: /appointments]].";
         } else if (query.includes('heart rate') || query.includes('pulse') || query.includes('bpm') || query.includes('measure')) {
           aiAnswer = "You can measure and track your live heart rate using the optical sensor in Patient Hub [[NAVIGATE: /patient/hub]].";
         } else if (query.includes('step') || query.includes('fitness') || query.includes('walk') || query.includes('calorie')) {
@@ -133,6 +178,33 @@ export const AIAssistantChat = ({ onClose }: { onClose?: () => void }) => {
       const navMatch = aiAnswer.match(/\[\[NAVIGATE:\s*([^\]]+)\]\]/);
       if (navMatch) {
         const targetPath = navMatch[1].trim();
+        if (targetPath.toLowerCase().includes('/doctors-list') && !targetPath.toLowerCase().startsWith('/admin-login')) {
+          await AsyncStorage.removeItem('admin_session');
+          if (Platform.OS === 'web' && typeof window !== 'undefined') {
+            try {
+              window.localStorage.removeItem('admin_session');
+            } catch {
+              // Ignore
+            }
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now().toString(),
+              text: 'Access to the Doctors List is restricted. You must log in as an Admin to view the Doctors List. Redirecting to Admin Login...',
+              isUser: false,
+              role: 'assistant',
+            },
+          ]);
+          setTimeout(() => {
+            router.push({
+              pathname: '/admin-login',
+              params: { redirect: '/Doctors-list', reason: 'admin_required' },
+            } as any);
+          }, 900);
+          setIsTyping(false);
+          return;
+        }
         if (targetPath.includes('/patient-records/patient-info')) {
           const session = await AsyncStorage.getItem('logged_in_patient');
           if (!session) {
