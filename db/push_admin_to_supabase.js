@@ -203,7 +203,15 @@ async function main() {
 
     const { error: upsertErr } = await supabase
       .from('admin')
-      .upsert(record, { onConflict: 'email' });
+      .upsert(
+        {
+          FirstName: record.firstname,
+          LastName: record.lastname,
+          Email: record.email,
+          Password: record.password,
+        },
+        { onConflict: 'Email' }
+      );
 
     if (upsertErr) {
       console.error(`   ❌ Failed to push ${record.email}:`, upsertErr.message);
@@ -214,7 +222,7 @@ async function main() {
   }
 
   // Verify via password-free public view
-  const { data: verified } = await supabase.from('admin_public').select('id, firstname, lastname, email');
+  const { data: verified } = await supabase.from('admin_public').select('id, FirstName, LastName, Email');
   console.log(`\n🎉 Admin push complete! Records synced: ${pushed}/${adminRecords.length}`);
   if (verified) {
     console.table(verified);
