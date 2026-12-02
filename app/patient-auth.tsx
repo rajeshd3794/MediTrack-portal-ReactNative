@@ -5,6 +5,13 @@ import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { verifyPatient } from '../db/db';
 import { useVoiceForm } from '../hooks/useVoiceForm';
+import {
+  checkLoginRateLimit,
+  clearFailedLoginAttempts,
+  createSecureSession,
+  detectSecurityThreat,
+  recordFailedLoginAttempt,
+} from '../services/securityService';
 
 export default function PatientAuth() {
   const router = useRouter();
@@ -26,9 +33,19 @@ export default function PatientAuth() {
   });
 
   const handleSubmit = async () => {
-    // Validation for login
     if (!username || !password) {
       setError('Please enter both username and password.');
+      return;
+    }
+
+    if (detectSecurityThreat(username)) {
+      setError('Blocked unsafe characters in username.');
+      return;
+    }
+
+    const rateCheck = await checkLoginRateLimit('patient', username);
+    if (!rateCheck.allowed) {
+      setError(`Too many failed attempts. Please wait ${rateCheck.remainingSeconds}s before trying again.`);
       return;
     }
 
@@ -37,11 +54,18 @@ export default function PatientAuth() {
       
       if (isValid) {
         setError('');
-        await AsyncStorage.removeItem('viewing_patient_username'); // Clear any stale doctor viewing context
-        await AsyncStorage.setItem('logged_in_patient', username);
+        await clearFailedLoginAttempts('patient', username);
+        await createSecureSession('patient', username);
+        await AsyncStorage.removeItem('viewing_patient_username');
+        await AsyncStorage.setItem('logged_in_patient', username.trim());
         router.replace(`/patient-records/patient-info`);
       } else {
-        setError('Invalid username or password.');
+        const failInfo = await recordFailedLoginAttempt('patient', username);
+        if (failInfo.locked) {
+          setError(`Too many failed attempts. Locked for ${failInfo.lockoutSeconds}s for security.`);
+        } else {
+          setError('Invalid username or password.');
+        }
       }
     } catch (e) {
       console.error('Failed to authenticate with cloud', e);

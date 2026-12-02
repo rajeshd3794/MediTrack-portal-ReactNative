@@ -2,9 +2,16 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { getDoctorByUsername, Doctor } from '../db/db';
+import { getDoctorByUsername, verifyDoctor } from '../db/db';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useVoiceForm } from '../hooks/useVoiceForm';
+import {
+  checkLoginRateLimit,
+  clearFailedLoginAttempts,
+  createSecureSession,
+  detectSecurityThreat,
+  recordFailedLoginAttempt,
+} from '../services/securityService';
 
 export default function DoctorLogin() {
   const router = useRouter();
@@ -52,26 +59,35 @@ export default function DoctorLogin() {
       return;
     }
 
+    if (detectSecurityThreat(username)) {
+      setError('Blocked unsafe characters in username.');
+      return;
+    }
+
+    const rateCheck = await checkLoginRateLimit('doctor', username);
+    if (!rateCheck.allowed) {
+      setError(`Too many failed attempts. Please wait ${rateCheck.remainingSeconds}s before trying again.`);
+      return;
+    }
+
     try {
-      const doctorByUsername = await getDoctorByUsername(username) as Doctor | null;
-      
-      if (doctorByUsername) {
-        // Username found, check password
-        if (doctorByUsername.password === password) {
-          setError('');
-          // Save session
-          await AsyncStorage.setItem('logged_in_doctor', username);
-          
-          router.replace('/dashboard');
-          return;
-        } else {
-          setError('Incorrect password.');
-          return;
-        }
-      } else {
-        setError('Username not found. Please Sign Up.');
+      const result = await verifyDoctor(username, password);
+      if (result.valid) {
+        setError('');
+        await clearFailedLoginAttempts('doctor', username);
+        await createSecureSession('doctor', username);
+        await AsyncStorage.setItem('logged_in_doctor', username.trim());
+        router.replace('/dashboard');
         return;
       }
+
+      const failInfo = await recordFailedLoginAttempt('doctor', username);
+      if (failInfo.locked) {
+        setError(`Too many failed attempts. Locked for ${failInfo.lockoutSeconds}s for security.`);
+      } else {
+        setError(result.reason || 'Invalid username or password.');
+      }
+      return;
     } catch (error) {
       console.error('Failed to access database', error);
       setError('Database error. Please try again.');

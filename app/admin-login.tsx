@@ -5,6 +5,13 @@ import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { verifyAdmin } from '../db/db';
 import { useVoiceForm } from '../hooks/useVoiceForm';
+import {
+  checkLoginRateLimit,
+  clearFailedLoginAttempts,
+  createSecureSession,
+  detectSecurityThreat,
+  recordFailedLoginAttempt,
+} from '../services/securityService';
 
 export default function AdminLogin() {
   const router = useRouter();
@@ -54,12 +61,24 @@ export default function AdminLogin() {
       return;
     }
 
+    if (detectSecurityThreat(username)) {
+      setError('Blocked unsafe characters in credentials.');
+      return;
+    }
+
+    const rateCheck = await checkLoginRateLimit('admin', username);
+    if (!rateCheck.allowed) {
+      setError(`Too many failed attempts. Please wait ${rateCheck.remainingSeconds}s before trying again.`);
+      return;
+    }
+
     setIsLoading(true);
     try {
       const isValid = await verifyAdmin(username, password);
       
       if (isValid) {
-        const sessionValue = 'active_' + Date.now();
+        await clearFailedLoginAttempts('admin', username);
+        const sessionValue = await createSecureSession('admin', username);
         await AsyncStorage.setItem('admin_session', sessionValue);
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           window.localStorage.setItem('admin_session', sessionValue);
@@ -70,10 +89,15 @@ export default function AdminLogin() {
           router.push('/admin');
         }
       } else {
-        setError('Invalid admin credentials.');
+        const failInfo = await recordFailedLoginAttempt('admin', username);
+        if (failInfo.locked) {
+          setError(`Too many failed attempts. Locked for ${failInfo.lockoutSeconds}s for security.`);
+        } else {
+          setError('Invalid admin credentials.');
+        }
       }
-    } catch (e) {
-      setError('An error occurred during login. Please try again.');
+    } catch (e: any) {
+      setError(e?.message || 'An error occurred during login. Please try again.');
     } finally {
       setIsLoading(false);
     }

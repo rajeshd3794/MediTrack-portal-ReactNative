@@ -81,7 +81,7 @@ export default function DoctorsList() {
     }
 
     try {
-      const data = await getAllDoctors();
+      const data = await getAllDoctors({ forceRefresh: isManual });
       data.sort((a, b) => (a.id || 0) - (b.id || 0));
       setDoctors(data);
       setLastUpdated(new Date().toLocaleTimeString());
@@ -95,11 +95,11 @@ export default function DoctorsList() {
 
   useEffect(() => {
     if (!isAuthorized) return;
-    fetchDoctors();
+    fetchDoctors(false);
 
     const interval = setInterval(() => {
-      fetchDoctors();
-    }, 30000);
+      fetchDoctors(false);
+    }, 60000);
 
     return () => clearInterval(interval);
   }, [isAuthorized]);
