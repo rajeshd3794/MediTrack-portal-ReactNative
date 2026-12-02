@@ -668,12 +668,12 @@ export async function pushAdminTableToSupabase(): Promise<{
       .from('admin')
       .upsert(
         {
-          firstname: rec.firstName,
-          lastname: rec.lastName,
-          email: rec.email,
-          password: rec.encryptedPassword,
+          FirstName: rec.firstName,
+          LastName: rec.lastName,
+          Email: rec.email,
+          Password: rec.encryptedPassword,
         },
-        { onConflict: 'email' }
+        { onConflict: 'Email' }
       );
 
     if (!upsertError) {
@@ -793,18 +793,18 @@ export async function addAdmin(admin: AdminAccount): Promise<{ success: boolean;
   } else if (rpcError?.message?.toLowerCase().includes('already exists') || rpcError?.code === '23505') {
     throw new Error('An admin account with this email already exists.');
   } else {
-    // 2. Fallback: Direct Supabase insert into `admin` table (if table exists without RPC)
+    // 2. Fallback: Direct Supabase insert into `admin` table using PascalCase columns
     const { data: insertData, error: insertError } = await supabase
       .from('admin')
       .insert([
         {
-          firstname: firstName,
-          lastname: lastName,
-          email,
-          password: encryptedPassword,
+          FirstName: firstName,
+          LastName: lastName,
+          Email: email,
+          Password: encryptedPassword,
         },
       ])
-      .select('id, firstname, lastname, email');
+      .select('id, FirstName, LastName, Email');
 
     if (!insertError) {
       syncedToSupabase = true;
@@ -812,7 +812,7 @@ export async function addAdmin(admin: AdminAccount): Promise<{ success: boolean;
     } else if (insertError.code === '23505' || insertError.message?.toLowerCase().includes('duplicate')) {
       throw new Error('An admin account with this email already exists.');
     } else {
-      console.warn('Supabase admin table insert pending schema migration:', insertError.message);
+      throw new Error(`Failed to save admin record to Supabase: ${rpcError?.message || insertError.message}`);
     }
   }
 
@@ -883,11 +883,11 @@ export async function updateAdminPassword(
     } else {
       const { data: directData, error: directError } = await supabase
         .from('admin')
-        .update({ password: encryptedPassword })
-        .ilike('email', cleanEmail)
-        .ilike('firstname', cleanFirst)
-        .ilike('lastname', cleanLast)
-        .select('id, firstname, lastname, email');
+        .update({ Password: encryptedPassword })
+        .ilike('Email', cleanEmail)
+        .ilike('FirstName', cleanFirst)
+        .ilike('LastName', cleanLast)
+        .select('id, FirstName, LastName, Email');
       if (!directError && directData && directData.length > 0) {
         updatedInCloud = true;
       }
@@ -933,10 +933,10 @@ export async function verifyAdmin(identifier: string, password: string): Promise
   try {
     const { data: adminRow, error: adminErr } = await supabase
       .from('admin')
-      .select('email, password')
-      .ilike('email', cleanId)
+      .select('Email, Password')
+      .ilike('Email', cleanId)
       .single();
-    if (!adminErr && adminRow && verifyAdminPasswordHash(adminRow.email || cleanId, password, adminRow.password)) {
+    if (!adminErr && adminRow && verifyAdminPasswordHash(adminRow.Email || cleanId, password, adminRow.Password)) {
       return true;
     }
   } catch {}

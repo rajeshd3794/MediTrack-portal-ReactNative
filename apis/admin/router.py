@@ -94,7 +94,7 @@ async def admin_signup(data: Dict[str, Any]):
                 },
             )
 
-        existing = supabase.table("admin").select("id, email").ilike("email", email).execute()
+        existing = supabase.table("admin").select("id, Email").ilike("Email", email).execute()
         if existing.data:
             raise HTTPException(status_code=409, detail="An admin with this Email already exists.")
 
@@ -102,15 +102,15 @@ async def admin_signup(data: Dict[str, Any]):
             supabase.table("admin")
             .insert(
                 {
-                    "firstname": first_name,
-                    "lastname": last_name,
-                    "email": email,
-                    "password": encrypted_password,
+                    "FirstName": first_name,
+                    "LastName": last_name,
+                    "Email": email,
+                    "Password": encrypted_password,
                 }
             )
             .execute()
         )
-        row = created.data[0] if created.data else {"firstname": first_name, "lastname": last_name, "email": email}
+        row = created.data[0] if created.data else {"FirstName": first_name, "LastName": last_name, "Email": email}
         return JSONResponse(
             status_code=201,
             content={
@@ -145,12 +145,12 @@ async def admin_login(data: Dict[str, Any]):
                 raise HTTPException(status_code=401, detail="Invalid admin credentials.")
             return JSONResponse(content={"success": True, "message": "Admin login successful."})
 
-        found = supabase.table("admin").select("id, firstname, lastname, email, password").ilike("email", email).execute()
+        found = supabase.table("admin").select("id, FirstName, LastName, Email, Password").ilike("Email", email).execute()
         if not found.data:
             raise HTTPException(status_code=401, detail="Invalid admin credentials.")
 
         record = found.data[0]
-        stored_hash = str(record.get("password", ""))
+        stored_hash = str(record.get("Password") or record.get("password") or "")
         if not hmac.compare_digest(stored_hash, password_hash):
             raise HTTPException(status_code=401, detail="Invalid admin credentials.")
 
@@ -216,16 +216,16 @@ async def _handle_update_admin_password(data: Dict[str, Any]):
         # 2. Fallback: Direct Supabase table lookup & update on existing record
         existing = (
             supabase.table("admin")
-            .select("id, firstname, lastname, email")
-            .ilike("email", email)
+            .select("id, FirstName, LastName, Email")
+            .ilike("Email", email)
             .execute()
         )
         if not existing.data:
             raise HTTPException(status_code=404, detail="Admin record not found for the given Email.")
 
         record = existing.data[0]
-        db_first = str(record.get("firstname", "")).strip().lower()
-        db_last = str(record.get("lastname", "")).strip().lower()
+        db_first = str(record.get("FirstName") or record.get("firstname") or "").strip().lower()
+        db_last = str(record.get("LastName") or record.get("lastname") or "").strip().lower()
         if db_first != first_name.lower() or db_last != last_name.lower():
             raise HTTPException(
                 status_code=400,
@@ -234,7 +234,7 @@ async def _handle_update_admin_password(data: Dict[str, Any]):
 
         updated = (
             supabase.table("admin")
-            .update({"password": encrypted_new_password})
+            .update({"Password": encrypted_new_password})
             .eq("id", record["id"])
             .execute()
         )
@@ -384,12 +384,17 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
             pass
 
         try:
-            found = supabase.table("admin").select("id, firstname, lastname, email").ilike("email", rec["email"]).execute()
+            found = supabase.table("admin").select("id, FirstName, LastName, Email").ilike("Email", rec["email"]).execute()
             if found.data:
                 existing += 1
                 synced_records.append(sanitize_public_admin(found.data[0]))
             else:
-                ins = supabase.table("admin").insert(rec).execute()
+                ins = supabase.table("admin").insert({
+                    "FirstName": rec["firstname"],
+                    "LastName": rec["lastname"],
+                    "Email": rec["email"],
+                    "Password": rec["password"],
+                }).execute()
                 if ins.data:
                     pushed += 1
                     synced_records.append(sanitize_public_admin(ins.data[0]))
