@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip('/')
-SUPABASE_KEY = os.getenv("SUPABASE_ANON_KEY", "")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_ANON_KEY", "")
 
 def handle_request(resp):
     try:
@@ -52,6 +52,10 @@ class SupabaseTableProxy:
             def eq(self, column, value):
                 self.eq_filters[column] = f"eq.{value}"
                 return self
+
+            def ilike(self, column, value):
+                self.eq_filters[column] = f"ilike.{value}"
+                return self
                 
             def or_(self, filter_string):
                 self.or_filter = f"({filter_string})"
@@ -81,14 +85,18 @@ class SupabaseTableProxy:
             def __init__(self, parent):
                 self.parent = parent
                 self.or_filter = None
-                self.eq_filter = None
+                self.eq_filter = {}
                 
             def or_(self, filter_string):
                 self.or_filter = f"({filter_string})"
                 return self
                 
             def eq(self, column, value):
-                self.eq_filter = {column: f"eq.{value}"}
+                self.eq_filter[column] = f"eq.{value}"
+                return self
+
+            def ilike(self, column, value):
+                self.eq_filter[column] = f"ilike.{value}"
                 return self
                 
             def execute(self):
@@ -135,5 +143,18 @@ class SupabaseTableProxy:
 class SupabaseClientMock:
     def table(self, table_name: str) -> SupabaseTableProxy:
         return SupabaseTableProxy(table_name, SUPABASE_URL, SUPABASE_KEY)
+
+    def rpc(self, fn_name: str, payload: dict):
+        endpoint = f"{SUPABASE_URL}/rest/v1/rpc/{fn_name}"
+        headers = {
+            "apikey": SUPABASE_KEY,
+            "Authorization": f"Bearer {SUPABASE_KEY}",
+            "Content-Type": "application/json",
+        }
+        resp = requests.post(endpoint, json=payload, headers=headers)
+        if resp.status_code == 404:
+            return type('Resp', (object,), {'data': None, 'status_code': 404})()
+        resp.raise_for_status()
+        return type('Resp', (object,), {'data': resp.json(), 'status_code': resp.status_code})()
 
 supabase = SupabaseClientMock()

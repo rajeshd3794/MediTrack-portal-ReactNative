@@ -45,6 +45,7 @@ const ROUTE_MAPPINGS: Array<{ route: string; aliases: string[] }> = [
   { route: '/Doctors-list', aliases: ['doctors list', 'doctors-list', 'doctor list', 'doctors records', 'doctors page', 'find doctor', 'view doctors', 'available doctors', 'doctors', 'specialists'] },
   { route: '/Sign-up', aliases: ['patient sign up', 'patient signup', 'patient register', 'patient registration', 'register patient', 'sign up', 'signup', 'registration'] },
   { route: '/patient-auth', aliases: ['patient login', 'patient sign in', 'login as patient', 'patient portal login', 'patient portal', 'patient auth'] },
+  { route: '/admin-SignUp', aliases: ['admin sign up', 'admin signup', 'admin register', 'admin registration', 'register admin'] },
   { route: '/admin-login', aliases: ['admin login', 'administrator login', 'admin sign in', 'login as admin', 'admin auth'] },
   { route: '/admin', aliases: ['admin panel', 'admin dashboard', 'admin console', 'administration'] },
   { route: '/dashboard', aliases: ['doctor dashboard', 'dashboard'] },

@@ -362,6 +362,71 @@
           }
         }
       ]
+    },
+    {
+      "name": "Admin API",
+      "item": [
+        {
+          "name": "Admin Sign-Up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{meditrack_api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"FirstName\": \"John\",\n    \"LastName\": \"Admin\",\n    \"Email\": \"admin.user@example.com\",\n    \"Password\": \"AdminPass123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/admin/signup",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "signup"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update Admin Password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{meditrack_api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"FirstName\": \"John\",\n    \"LastName\": \"Admin\",\n    \"Email\": \"admin.user@example.com\",\n    \"NewPassword\": \"UpdatedSecurePass456\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/admin/password",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "password"
+              ]
+            }
+          }
+        }
+      ]
     }
   ]
 }

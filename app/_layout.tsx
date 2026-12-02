@@ -35,6 +35,7 @@ export default function RootLayout() {
       <Stack.Screen name="fetch-username" options={{ title: 'Fetch Username' }} />
       <Stack.Screen name="fetch-password" options={{ title: 'Fetch Password' }} />
       <Stack.Screen name="admin-login" options={{ title: 'Admin Login' }} />
+      <Stack.Screen name="admin-SignUp" options={{ title: 'Admin Sign Up' }} />
       <Stack.Screen name="admin" options={{ title: 'Admin Panel' }} />
       <Stack.Screen name="Doctors-list" options={{ title: 'Doctors List' }} />
       </Stack>
