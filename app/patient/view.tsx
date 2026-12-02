@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Pla
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getPatientByUsername, updatePatient } from '../../db/db';
+import { updatePatient } from '../../db/db';
 
 export default function PatientProfile() {
   const router = useRouter();
@@ -24,7 +24,10 @@ export default function PatientProfile() {
           return;
         }
 
-        const found = await getPatientByUsername(username);
+        const cachedPatients = await AsyncStorage.getItem('patients_list_cache');
+        const found = cachedPatients
+          ? JSON.parse(cachedPatients).find((candidate: any) => candidate.username === username)
+          : null;
         if (found) {
           setPatient(found);
           return;

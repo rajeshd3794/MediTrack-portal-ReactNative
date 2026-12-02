@@ -1,41 +1,92 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Platform, TextInput, Alert, ActivityIndicator } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllDoctors, updateDoctorPassword, syncGlobalDoctors, Doctor } from '../db/db';
 
 export default function DoctorsList() {
   const router = useRouter();
+  const [isAuthorized, setIsAuthorized] = useState(false);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [savingUsername, setSavingUsername] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<Doctor>>({});
+
+  // Strict Admin Auth Guard: never render Doctors-list records unless logged in as Admin
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const checkAdminAccess = async () => {
+        try {
+          const webSession = Platform.OS === 'web' && typeof window !== 'undefined'
+            ? window.localStorage.getItem('admin_session')
+            : null;
+          const asyncSession = await AsyncStorage.getItem('admin_session');
+          if (!webSession && !asyncSession) {
+            if (active) {
+              setIsAuthorized(false);
+              router.replace({
+                pathname: '/admin-login',
+                params: { redirect: '/Doctors-list', reason: 'admin_required' },
+              });
+            }
+            return;
+          }
+          if (active) setIsAuthorized(true);
+        } catch {
+          if (active) {
+            setIsAuthorized(false);
+            router.replace({
+              pathname: '/admin-login',
+              params: { redirect: '/Doctors-list', reason: 'admin_required' },
+            });
+          }
+        }
+      };
+      checkAdminAccess();
+      return () => {
+        active = false;
+      };
+    }, [router])
+  );
+
+  const showBanner = (type: 'success' | 'error', text: string) => {
+    setStatusBanner({ type, text });
+    setTimeout(() => {
+      setStatusBanner((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  };
 
   const fetchDoctors = async (isManual = false) => {
     if (isManual) {
       setRefreshing(true);
       try {
-        // Step 1: Sync from "different systems" (Global Registry)
         await syncGlobalDoctors();
-        if (Platform.OS === 'web') {
-          Alert.alert("Cloud Sync", "Migration to Supabase complete! All local records are now in the cloud.");
+        showBanner('success', 'Synced doctors records with Supabase.');
+        if (Platform.OS !== 'web') {
+          Alert.alert('Cloud Sync', 'Migration to Supabase complete! All records are now in sync.');
         }
       } catch (err) {
-        console.error("Global sync failed", err);
-        Alert.alert("Sync Error", "Failed to migrate data to Supabase.");
+        console.error('Global sync failed', err);
+        showBanner('error', 'Failed to sync data with Supabase.');
+        if (Platform.OS !== 'web') {
+          Alert.alert('Sync Error', 'Failed to migrate data to Supabase.');
+        }
       }
     }
 
     try {
-      // Step 2: Re-fetch the data from the local table
       const data = await getAllDoctors();
       data.sort((a, b) => (a.id || 0) - (b.id || 0));
       setDoctors(data);
       setLastUpdated(new Date().toLocaleTimeString());
     } catch (e) {
-      console.error("Failed to fetch doctors", e);
+      console.error('Failed to fetch doctors', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -43,36 +94,68 @@ export default function DoctorsList() {
   };
 
   useEffect(() => {
+    if (!isAuthorized) return;
     fetchDoctors();
-    
-    // Auto-polling: Refresh every 30 seconds to catch "Cross-System" registrations
+
     const interval = setInterval(() => {
       fetchDoctors();
     }, 30000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [isAuthorized]);
 
   const handleEdit = (doctor: Doctor) => {
+    setStatusBanner(null);
     setEditingId(doctor.username);
     setEditForm({ ...doctor });
   };
 
-  const handleSave = async (username: string) => {
-    if (!editForm.password) {
-      Alert.alert("Error", "Password cannot be empty");
+  const handleCancelEdit = () => {
+    setEditingId(null);
+    setEditForm({});
+  };
+
+  const handleSave = async (doctor: Doctor) => {
+    if (savingUsername) return;
+    const updatedPassword = (editForm.password ?? '').trim();
+    if (!updatedPassword) {
+      showBanner('error', 'Password cannot be empty.');
+      if (Platform.OS !== 'web') {
+        Alert.alert('Error', 'Password cannot be empty');
+      }
       return;
     }
+
+    setSavingUsername(doctor.username);
     try {
-      await updateDoctorPassword(username, editForm.password);
+      await updateDoctorPassword(doctor.username, updatedPassword, doctor.id);
+      setDoctors((prev) =>
+        prev.map((d) =>
+          d.username === doctor.username ? { ...d, password: updatedPassword } : d
+        )
+      );
       setEditingId(null);
-      fetchDoctors();
-      Alert.alert("Success", "Updated successfully");
-    } catch (e) {
-      console.error("Failed to update", e);
-      Alert.alert("Error", "Failed to update");
+      setEditForm({});
+      await fetchDoctors();
+      showBanner('success', `Updated password for "${doctor.username}" saved to Supabase.`);
+      if (Platform.OS !== 'web') {
+        Alert.alert('Success', 'Password updated and saved to Supabase.');
+      }
+    } catch (e: any) {
+      console.error('Failed to update doctor password in Supabase', e);
+      const errMsg = e?.message || 'Failed to save password to Supabase.';
+      showBanner('error', errMsg);
+      if (Platform.OS !== 'web') {
+        Alert.alert('Error', errMsg);
+      }
+    } finally {
+      setSavingUsername(null);
     }
   };
+
+  if (!isAuthorized) {
+    return null;
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -101,6 +184,24 @@ export default function DoctorsList() {
       </View>
 
       <ScrollView style={styles.content} horizontal={false}>
+        {statusBanner ? (
+          <View
+            style={[
+              styles.banner,
+              statusBanner.type === 'success' ? styles.bannerSuccess : styles.bannerError,
+            ]}
+          >
+            <Text
+              style={[
+                styles.bannerText,
+                statusBanner.type === 'success' ? styles.bannerSuccessText : styles.bannerErrorText,
+              ]}
+            >
+              {statusBanner.text}
+            </Text>
+          </View>
+        ) : null}
+
         <ScrollView horizontal showsHorizontalScrollIndicator={true}>
           <View style={styles.table}>
             {/* Table Header */}
@@ -110,8 +211,8 @@ export default function DoctorsList() {
                <Text style={[styles.cell, styles.headerCell, { width: 120 }]}>Last Name</Text>
                <Text style={[styles.cell, styles.headerCell, { width: 120 }]}>Username</Text>
                <Text style={[styles.cell, styles.headerCell, { width: 200 }]}>Email Address</Text>
-               <Text style={[styles.cell, styles.headerCell, { width: 150 }]}>Password</Text>
-               <Text style={[styles.cell, styles.headerCell, { width: 100 }]}>Action</Text>
+               <Text style={[styles.cell, styles.headerCell, { width: 160 }]}>Password</Text>
+               <Text style={[styles.cell, styles.headerCell, { width: 130 }]}>Action</Text>
             </View>
 
             {/* Table Body */}
@@ -125,25 +226,40 @@ export default function DoctorsList() {
                   <Text style={[styles.cell, { width: 120 }]}>{doc.lastName}</Text>
                   <Text style={[styles.cell, { width: 120 }]}>{doc.username}</Text>
                   <Text style={[styles.cell, { width: 200 }]}>{doc.email}</Text>
-                  <View style={[styles.cell, { width: 150 }]}>
+                  <View style={[styles.cell, { width: 160 }]}>
                     {editingId === doc.username ? (
                       <TextInput
                         style={styles.inlineInput}
-                        value={editForm.password}
-                        onChangeText={(t) => setEditForm({...editForm, password: t})}
-                        onBlur={() => handleSave(doc.username)}
-                        onSubmitEditing={() => handleSave(doc.username)}
+                        value={editForm.password ?? ''}
+                        onChangeText={(t) => setEditForm({ ...editForm, password: t })}
+                        onSubmitEditing={() => handleSave(doc)}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        editable={savingUsername !== doc.username}
                         autoFocus
                       />
                     ) : (
                       <Text style={styles.passwordText}>{doc.password}</Text>
                     )}
                   </View>
-                  <View style={[styles.cell, { width: 100 }]}>
+                  <View style={[styles.cell, styles.actionCell, { width: 130 }]}>
                     {editingId === doc.username ? (
-                      <TouchableOpacity onPress={() => handleSave(doc.username)}>
-                        <Text style={styles.saveLink}>Save</Text>
-                      </TouchableOpacity>
+                      <>
+                        <TouchableOpacity
+                          onPress={() => handleSave(doc)}
+                          disabled={savingUsername === doc.username}
+                        >
+                          <Text style={styles.saveLink}>
+                            {savingUsername === doc.username ? 'Saving...' : 'Save'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={handleCancelEdit}
+                          disabled={savingUsername === doc.username}
+                        >
+                          <Text style={styles.cancelLink}>Cancel</Text>
+                        </TouchableOpacity>
+                      </>
                     ) : (
                       <TouchableOpacity onPress={() => handleEdit(doc)}>
                         <Text style={styles.editLink}>Edit</Text>
@@ -260,14 +376,23 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   passwordText: {
-    color: '#CBD5E0',
+    color: '#2D3748',
+    fontWeight: '500',
   },
   inlineInput: {
-    borderBottomWidth: 1,
-    borderBottomColor: '#3182CE',
-    paddingVertical: 2,
+    borderWidth: 1,
+    borderColor: '#3182CE',
+    borderRadius: 6,
+    backgroundColor: '#F7FAFC',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     fontSize: 14,
     color: '#2D3748',
+  },
+  actionCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   editLink: {
     color: '#3182CE',
@@ -276,5 +401,34 @@ const styles = StyleSheet.create({
   saveLink: {
     color: '#38A169',
     fontWeight: '700',
+  },
+  cancelLink: {
+    color: '#718096',
+    fontWeight: '600',
+  },
+  banner: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 10,
+    marginBottom: 14,
+    borderWidth: 1,
+  },
+  bannerSuccess: {
+    backgroundColor: '#F0FFF4',
+    borderColor: '#9AE6B4',
+  },
+  bannerError: {
+    backgroundColor: '#FFF5F5',
+    borderColor: '#FEB2B2',
+  },
+  bannerText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  bannerSuccessText: {
+    color: '#22543D',
+  },
+  bannerErrorText: {
+    color: '#C53030',
   },
 });

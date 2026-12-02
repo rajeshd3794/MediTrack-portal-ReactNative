@@ -40,9 +40,9 @@ const ROUTE_MAPPINGS: Array<{ route: string; aliases: string[] }> = [
   { route: '/patient-history', aliases: ['patient history', 'medical history', 'health history', 'history'] },
   { route: '/appointments-list', aliases: ['appointments list', 'view appointments', 'my appointments', 'all appointments', 'appointment records'] },
   { route: '/appointments', aliases: ['book appointment', 'schedule appointment', 'appointment calendar', 'appointments', 'schedule'] },
-  { route: '/Doctors-list', aliases: ['doctors list', 'doctor list', 'find doctor', 'view doctors', 'available doctors', 'doctors', 'specialists'] },
   { route: '/doctor-signup', aliases: ['doctor sign up', 'doctor signup', 'doctor register', 'doctor registration', 'register doctor'] },
   { route: '/doctor-login', aliases: ['doctor login', 'doctor sign in', 'doctor auth', 'login as doctor', 'doctors login'] },
+  { route: '/Doctors-list', aliases: ['doctors list', 'doctors-list', 'doctor list', 'doctors records', 'doctors page', 'find doctor', 'view doctors', 'available doctors', 'doctors', 'specialists'] },
   { route: '/Sign-up', aliases: ['patient sign up', 'patient signup', 'patient register', 'patient registration', 'register patient', 'sign up', 'signup', 'registration'] },
   { route: '/patient-auth', aliases: ['patient login', 'patient sign in', 'login as patient', 'patient portal login', 'patient portal', 'patient auth'] },
   { route: '/admin-login', aliases: ['admin login', 'administrator login', 'admin sign in', 'login as admin', 'admin auth'] },
@@ -456,7 +456,7 @@ export const WebVoiceProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     if (clean.includes('log out') || clean.includes('logout') || clean.includes('sign out')) {
-      await AsyncStorage.multiRemove(['logged_in_patient', 'logged_in_doctor', 'logged_in_admin', 'viewing_patient_username']);
+      await AsyncStorage.multiRemove(['logged_in_patient', 'logged_in_doctor', 'logged_in_admin', 'admin_session', 'viewing_patient_username']);
       if (isWeb) {
         try {
           window.localStorage.removeItem('admin_session');
@@ -671,6 +671,23 @@ export const WebVoiceProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const target = urlMatch[1].trim();
       const matched = ROUTE_MAPPINGS.find((r) => r.route.toLowerCase() === target.toLowerCase());
       if (matched) {
+        if (matched.route.toLowerCase() === '/doctors-list') {
+          await AsyncStorage.removeItem('admin_session');
+          if (isWeb) {
+            try {
+              window.localStorage.removeItem('admin_session');
+            } catch {
+              // Ignore
+            }
+          }
+          showFeedback('Admin login required to view Doctors List');
+          speak('Admin login is required to view the doctors list. Opening admin login.');
+          routerRef.current.push({
+            pathname: '/admin-login',
+            params: { redirect: '/Doctors-list', reason: 'admin_required' },
+          } as any);
+          return true;
+        }
         showFeedback(`Navigating to ${matched.route}`);
         speak(`Opening ${matched.aliases[0]}`);
         routerRef.current.push(matched.route as any);
@@ -689,6 +706,23 @@ export const WebVoiceProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           clean.includes(`show ${alias}`) ||
           clean.includes(`take me to ${alias}`)
         ) {
+          if (entry.route.toLowerCase() === '/doctors-list') {
+            await AsyncStorage.removeItem('admin_session');
+            if (isWeb) {
+              try {
+                window.localStorage.removeItem('admin_session');
+              } catch {
+                // Ignore
+              }
+            }
+            showFeedback('Admin login required to view Doctors List');
+            speak('Admin login is required to view the doctors list. Opening admin login.');
+            routerRef.current.push({
+              pathname: '/admin-login',
+              params: { redirect: '/Doctors-list', reason: 'admin_required' },
+            } as any);
+            return true;
+          }
           showFeedback(`Opening ${alias}...`);
           speak(`Opening ${alias}`);
           routerRef.current.push(entry.route as any);
