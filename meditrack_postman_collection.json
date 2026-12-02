@@ -425,6 +425,36 @@
               ]
             }
           }
+        },
+        {
+          "name": "Push / Sync Admin Table to Supabase",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{meditrack_api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"migrate_doctors\": true,\n    \"records\": [\n        {\n            \"FirstName\": \"Admin\",\n            \"LastName\": \"User\",\n            \"Email\": \"admin@medicore.com\",\n            \"Password\": \"password123\"\n        }\n    ]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/admin/sync",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "admin",
+                "sync"
+              ]
+            }
+          }
         }
       ]
     }

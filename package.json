@@ -11,6 +11,7 @@
     "build:ios": "npx eas-cli build --platform ios --profile preview",
     "build:simulator": "npx eas-cli build --platform ios --profile simulator",
     "deploy:web": "node deploy.js",
+    "db:push-admin": "node db/push_admin_to_supabase.js",
     "update:push": "npx eas-cli update --branch production --environment production --clear-cache --message \"Deploying updates\""
   },
   "dependencies": {

@@ -4,12 +4,14 @@ import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, Platform, Alert
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { migrateLocalToCloud } from '../db/db';
+import { migrateLocalToCloud, pushAdminTableToSupabase } from '../db/db';
 
 export default function AdminPage() {
   const router = useRouter();
   const [healthStatus, setHealthStatus] = useState('Healthy');
   const [lastCheck, setLastCheck] = useState(new Date().toLocaleDateString());
+  const [isSyncingAdmin, setIsSyncingAdmin] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     // Auth Guard: Prevent unauthorized access on Web and Mobile
@@ -33,13 +35,36 @@ export default function AdminPage() {
     router.replace('/');
   };
 
+  const handlePushAdminSync = async () => {
+    setIsSyncingAdmin(true);
+    setSyncMessage(null);
+    try {
+      const result = await pushAdminTableToSupabase();
+      setSyncMessage({
+        type: result.tableReady ? 'success' : 'error',
+        text: result.message,
+      });
+      if (Platform.OS !== 'web') {
+        Alert.alert(result.tableReady ? 'Supabase Admin Sync' : 'Supabase Setup Required', result.message);
+      }
+    } catch (e: any) {
+      const msg = e?.message || 'Failed to push Admin table records to Supabase.';
+      setSyncMessage({ type: 'error', text: msg });
+      if (Platform.OS !== 'web') {
+        Alert.alert('Sync Failed', msg);
+      }
+    } finally {
+      setIsSyncingAdmin(false);
+    }
+  };
+
   const handleSync = async () => {
     try {
       Alert.alert("Cloud Sync", "Starting synchronization...");
       const results = await migrateLocalToCloud();
       Alert.alert(
         "Sync Complete", 
-        `Successfully synchronized records:\n\n👨‍⚕️ Doctors: ${results.doctorsMoved}\n🏥 Patients: ${results.patientsMoved}`
+        `Successfully synchronized records:\n\n👨‍⚕️ Doctors: ${results.doctorsMoved}\n🏥 Patients: ${results.patientsMoved}\n🔐 Admins: ${results.adminsMoved}`
       );
     } catch (e: any) {
       Alert.alert("Sync Failed", e.message || "An error occurred during synchronization.");
@@ -110,6 +135,38 @@ export default function AdminPage() {
             </View>
             <Text style={styles.actionButtonText}>Appointments</Text>
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.actionButton, { borderColor: '#C6F6D5' }, isSyncingAdmin && { opacity: 0.7 }]}
+            onPress={handlePushAdminSync}
+            disabled={isSyncingAdmin}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.iconCircle, { backgroundColor: '#F0FFF4' }]}>
+              <Text style={styles.iconText}>🔐</Text>
+            </View>
+            <Text style={[styles.actionButtonText, { fontSize: 18 }]}>
+              {isSyncingAdmin ? 'Pushing Admin to Supabase...' : 'Push Admin to Supabase'}
+            </Text>
+          </TouchableOpacity>
+
+          {syncMessage ? (
+            <View
+              style={[
+                styles.syncBanner,
+                syncMessage.type === 'success' ? styles.syncBannerSuccess : styles.syncBannerError,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.syncBannerText,
+                  syncMessage.type === 'success' ? styles.syncBannerSuccessText : styles.syncBannerErrorText,
+                ]}
+              >
+                {syncMessage.text}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -245,5 +302,29 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '800',
     letterSpacing: -0.5,
+    flexShrink: 1,
+  },
+  syncBanner: {
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  syncBannerSuccess: {
+    backgroundColor: '#F0FFF4',
+    borderColor: '#9AE6B4',
+  },
+  syncBannerError: {
+    backgroundColor: '#FFF5F5',
+    borderColor: '#FEB2B2',
+  },
+  syncBannerText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  syncBannerSuccessText: {
+    color: '#22543D',
+  },
+  syncBannerErrorText: {
+    color: '#C53030',
   },
 });

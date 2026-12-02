@@ -1,10 +1,13 @@
 import hashlib
 import hmac
+import os
 import re
+from pathlib import Path
+import requests
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
-from typing import Dict, Any
-from core.database import supabase
+from typing import Dict, Any, List
+from core.database import supabase, SUPABASE_URL
 from core.security import verify_api_key
 
 router = APIRouter(
@@ -257,4 +260,153 @@ async def update_admin_password_endpoint(data: Dict[str, Any]):
 @router.put("/")
 async def update_admin_password_root(data: Dict[str, Any]):
     return await _handle_update_admin_password(data)
+
+
+def _ensure_admin_table_in_supabase() -> bool:
+    """
+    Creates the `public.admin` table, columns, triggers, RLS, and RPCs in Supabase
+    when SUPABASE_ACCESS_TOKEN is configured in the backend environment.
+    """
+    access_token = os.getenv("SUPABASE_ACCESS_TOKEN", "").strip()
+    if not access_token or not SUPABASE_URL:
+        return False
+
+    project_ref = SUPABASE_URL.replace("https://", "").replace("http://", "").split(".")[0]
+    sql_file = Path(__file__).resolve().parents[2] / "db" / "create_admin_table.sql"
+    if not sql_file.exists():
+        return False
+
+    sql_content = sql_file.read_text(encoding="utf-8")
+    resp = requests.post(
+        f"https://api.supabase.com/v1/projects/{project_ref}/database/query",
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        json={"query": sql_content},
+        timeout=20,
+    )
+    return resp.ok
+
+
+def _decrypt_legacy_v2(enc: str) -> str:
+    if not enc or not enc.startswith("v2_"):
+        return enc
+    hex_str = enc[3:]
+    out = []
+    for i in range(0, len(hex_str), 2):
+        try:
+            out.append(chr(int(hex_str[i : i + 2], 16) - 5))
+        except ValueError:
+            return enc
+    return "".join(out)
+
+
+@router.post("/sync")
+async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
+    """
+    Ensures the `admin` table exists in Supabase (when SUPABASE_ACCESS_TOKEN is set)
+    and pushes encrypted Admin records into Supabase `public.admin`.
+    Never exposes or returns plaintext/decrypted passwords.
+    """
+    payload = data or {}
+    schema_pushed = False
+
+    try:
+        schema_pushed = _ensure_admin_table_in_supabase()
+    except Exception:
+        schema_pushed = False
+
+    records_to_push: Dict[str, Dict[str, str]] = {}
+
+    # 1. Include any records provided in the request payload
+    incoming: List[Dict[str, Any]] = payload.get("records") or []
+    for item in incoming:
+        first_name = _extract_field(item, "FirstName", "firstName", "firstname")
+        last_name = _extract_field(item, "LastName", "lastName", "lastname")
+        email = _extract_field(item, "Email", "email").lower()
+        password = _extract_field(item, "Password", "password")
+        if first_name and last_name and email and EMAIL_REGEX.match(email) and password:
+            records_to_push[email] = {
+                "firstname": first_name,
+                "lastname": last_name,
+                "email": email,
+                "password": encrypt_admin_password(email, password),
+            }
+
+    # 2. Optionally migrate Administrator rows from `doctors` table
+    if payload.get("migrate_doctors", True):
+        try:
+            doc_resp = supabase.table("doctors").select("firstname, lastname, email, username, designation, password").execute()
+            for doc in (doc_resp.data or []):
+                uname = str(doc.get("username") or "").lower()
+                desig = str(doc.get("designation") or "").lower()
+                email = str(doc.get("email") or "").strip().lower()
+                if (uname == "admin" or "admin" in desig) and email and EMAIL_REGEX.match(email):
+                    if email not in records_to_push:
+                        plain_pwd = _decrypt_legacy_v2(str(doc.get("password") or "password123"))
+                        records_to_push[email] = {
+                            "firstname": str(doc.get("firstname") or "Admin").strip(),
+                            "lastname": str(doc.get("lastname") or "User").strip(),
+                            "email": email,
+                            "password": encrypt_admin_password(email, plain_pwd),
+                        }
+        except Exception:
+            pass
+
+    pushed = 0
+    existing = 0
+    failed = 0
+    synced_records = []
+
+    for rec in records_to_push.values():
+        try:
+            rpc_resp = supabase.rpc(
+                "register_admin",
+                {
+                    "p_firstname": rec["firstname"],
+                    "p_lastname": rec["lastname"],
+                    "p_email": rec["email"],
+                    "p_password": rec["password"],
+                },
+            )
+            if rpc_resp.status_code != 404 and rpc_resp.data:
+                pushed += 1
+                row = rpc_resp.data[0] if isinstance(rpc_resp.data, list) else rpc_resp.data
+                synced_records.append(sanitize_public_admin(row))
+                continue
+        except requests.exceptions.HTTPError as he:
+            if he.response is not None and "already exists" in he.response.text.lower():
+                existing += 1
+                synced_records.append(sanitize_public_admin(rec))
+                continue
+        except Exception:
+            pass
+
+        try:
+            found = supabase.table("admin").select("id, firstname, lastname, email").ilike("email", rec["email"]).execute()
+            if found.data:
+                existing += 1
+                synced_records.append(sanitize_public_admin(found.data[0]))
+            else:
+                ins = supabase.table("admin").insert(rec).execute()
+                if ins.data:
+                    pushed += 1
+                    synced_records.append(sanitize_public_admin(ins.data[0]))
+                else:
+                    failed += 1
+        except Exception:
+            failed += 1
+
+    return JSONResponse(
+        content={
+            "success": failed == 0 or (pushed + existing) > 0,
+            "schema_pushed": schema_pushed,
+            "pushed": pushed,
+            "existing": existing,
+            "failed": failed,
+            "message": f"Admin table sync finished (pushed={pushed}, existing={existing}, failed={failed}).",
+            "data": synced_records,
+        }
+    )
 

@@ -127,6 +127,8 @@ async function getDb() {
 
 export async function initDatabase() {
   await getDb();
+  // Silently sync any pending local Admin records to Supabase if `public.admin` is ready
+  pushAdminTableToSupabase().catch(() => {});
 }
 
 // --- Interfaces ---
@@ -540,22 +542,207 @@ export async function deleteAppointment(id: string | number): Promise<void> {
 
 // --- Other Logic ---
 
-export async function migrateLocalToCloud(): Promise<{ doctorsMoved: number, patientsMoved: number }> {
-  const db = await getDb();
-  const localDoctors = await db.getAllAsync('SELECT * FROM Doctors') as Doctor[];
-  let doctorsMoved = 0;
-  for (const doc of localDoctors) {
-    const { error } = await supabase.from('doctors').upsert(mapDoctorToCloud(doc), { onConflict: 'username' });
-    if (!error) doctorsMoved++;
+export async function pushAdminTableToSupabase(): Promise<{
+  pushed: number;
+  existing: number;
+  failed: number;
+  tableReady: boolean;
+  message: string;
+}> {
+  const pendingMap = new Map<
+    string,
+    { firstName: string; lastName: string; email: string; encryptedPassword: string }
+  >();
+
+  // 1. Collect encrypted records from local SQLite Admin table
+  try {
+    const db = await getDb();
+    if (db) {
+      const localRows = (await db.getAllAsync(
+        'SELECT FirstName, LastName, Email, Password FROM Admin'
+      )) as Array<{ FirstName: string; LastName: string; Email: string; Password: string }>;
+      for (const row of localRows) {
+        const email = sanitizeInput(row.Email).toLowerCase();
+        if (!email) continue;
+        pendingMap.set(email, {
+          firstName: sanitizeInput(row.FirstName),
+          lastName: sanitizeInput(row.LastName),
+          email,
+          encryptedPassword: encryptAdminPassword(email, row.Password),
+        });
+      }
+    }
+  } catch (e) {
+    console.warn('SQLite Admin read skipped during sync:', e);
   }
 
-  const localPatients = await db.getAllAsync('SELECT * FROM Patients') as Patient[];
-  let patientsMoved = 0;
-  for (const pat of localPatients) {
-    const { error } = await supabase.from('patients').upsert(mapPatientToCloud(pat), { onConflict: 'username' });
-    if (!error) patientsMoved++;
+  // 2. Collect encrypted records from AsyncStorage fallback cache
+  try {
+    const raw = await AsyncStorage.getItem(ADMIN_CACHE_KEY);
+    if (raw) {
+      const cached: Array<{ firstName: string; lastName: string; email: string; password: string }> =
+        JSON.parse(raw);
+      for (const item of cached) {
+        const email = sanitizeInput(item.email).toLowerCase();
+        if (!email) continue;
+        pendingMap.set(email, {
+          firstName: sanitizeInput(item.firstName),
+          lastName: sanitizeInput(item.lastName),
+          email,
+          encryptedPassword: encryptAdminPassword(email, item.password),
+        });
+      }
+    }
+  } catch (e) {
+    console.warn('AsyncStorage Admin cache read skipped during sync:', e);
   }
-  return { doctorsMoved, patientsMoved };
+
+  // 3. Ensure default Administrator account is included if no records exist yet
+  if (pendingMap.size === 0) {
+    const defaultEmail = 'admin@medicore.com';
+    pendingMap.set(defaultEmail, {
+      firstName: 'Admin',
+      lastName: 'User',
+      email: defaultEmail,
+      encryptedPassword: encryptAdminPassword(defaultEmail, 'password123'),
+    });
+  }
+
+  const records = Array.from(pendingMap.values());
+
+  // 4. First try FastAPI backend sync endpoint (`POST /api/v1/admin/sync`) if backend tunnel is running
+  try {
+    const { data: apiResp, error: apiErr } = await apiFetch('/admin/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        migrate_doctors: true,
+        records: records.map((r) => ({
+          FirstName: r.firstName,
+          LastName: r.lastName,
+          Email: r.email,
+          Password: r.encryptedPassword,
+        })),
+      }),
+    });
+    if (!apiErr && apiResp?.success) {
+      return {
+        pushed: apiResp.pushed ?? records.length,
+        existing: apiResp.existing ?? 0,
+        failed: apiResp.failed ?? 0,
+        tableReady: true,
+        message: apiResp.message || 'Admin table and records synced to Supabase.',
+      };
+    }
+  } catch {
+    // Fall through to direct Supabase sync
+  }
+
+  // 5. Direct Supabase push via SECURITY DEFINER RPC (`register_admin`) or `admin` table upsert
+  let pushed = 0;
+  let existing = 0;
+  let failed = 0;
+  let tableMissing = false;
+
+  for (const rec of records) {
+    const { error: rpcError } = await supabase.rpc('register_admin', {
+      p_firstname: rec.firstName,
+      p_lastname: rec.lastName,
+      p_email: rec.email,
+      p_password: rec.encryptedPassword,
+    });
+
+    if (!rpcError) {
+      pushed++;
+      continue;
+    }
+
+    if (
+      rpcError.code === '23505' ||
+      rpcError.message?.toLowerCase().includes('already exists')
+    ) {
+      existing++;
+      continue;
+    }
+
+    const { error: upsertError } = await supabase
+      .from('admin')
+      .upsert(
+        {
+          firstname: rec.firstName,
+          lastname: rec.lastName,
+          email: rec.email,
+          password: rec.encryptedPassword,
+        },
+        { onConflict: 'email' }
+      );
+
+    if (!upsertError) {
+      pushed++;
+    } else if (
+      upsertError.code === 'PGRST205' ||
+      upsertError.message?.toLowerCase().includes('could not find the table')
+    ) {
+      tableMissing = true;
+      failed++;
+    } else {
+      failed++;
+    }
+  }
+
+  if (tableMissing) {
+    return {
+      pushed,
+      existing,
+      failed,
+      tableReady: false,
+      message:
+        'Supabase `admin` table not found yet. Run db/create_admin_table.sql in Supabase SQL Editor or `npm run db:push-admin` with SUPABASE_ACCESS_TOKEN.',
+    };
+  }
+
+  return {
+    pushed,
+    existing,
+    failed,
+    tableReady: true,
+    message: `Synced Admin table to Supabase (Pushed: ${pushed}, Existing: ${existing}).`,
+  };
+}
+
+export async function migrateLocalToCloud(): Promise<{
+  doctorsMoved: number;
+  patientsMoved: number;
+  adminsMoved: number;
+  adminTableReady: boolean;
+}> {
+  let doctorsMoved = 0;
+  let patientsMoved = 0;
+  try {
+    const db = await getDb();
+    if (db) {
+      const localDoctors = (await db.getAllAsync('SELECT * FROM Doctors')) as Doctor[];
+      for (const doc of localDoctors) {
+        const { error } = await supabase.from('doctors').upsert(mapDoctorToCloud(doc), { onConflict: 'username' });
+        if (!error) doctorsMoved++;
+      }
+
+      const localPatients = (await db.getAllAsync('SELECT * FROM Patients')) as Patient[];
+      for (const pat of localPatients) {
+        const { error } = await supabase.from('patients').upsert(mapPatientToCloud(pat), { onConflict: 'username' });
+        if (!error) patientsMoved++;
+      }
+    }
+  } catch (e) {
+    console.warn('Local doctors/patients migration skipped:', e);
+  }
+
+  const adminSync = await pushAdminTableToSupabase();
+  return {
+    doctorsMoved,
+    patientsMoved,
+    adminsMoved: adminSync.pushed + adminSync.existing,
+    adminTableReady: adminSync.tableReady,
+  };
 }
 
 const ADMIN_CACHE_KEY = 'meditrack_admin_accounts_enc';
