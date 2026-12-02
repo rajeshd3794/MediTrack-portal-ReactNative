@@ -1,6 +1,8 @@
 import * as SQLite from 'expo-sqlite';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabaseClient';
 import { apiFetch } from './apiClient';
+import { encryptAdminPassword, verifyAdminPasswordHash } from './adminCrypto';
 
 // Security: Simple input sanitization to prevent common XSS and injection patterns
 export const sanitizeInput = (val: string): string => {
@@ -76,6 +78,14 @@ async function getDb() {
             doctor_id INTEGER NOT NULL,
             appointment_date TEXT NOT NULL,
             status TEXT DEFAULT 'Pending'
+          );
+          CREATE TABLE IF NOT EXISTS Admin (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            FirstName TEXT NOT NULL,
+            LastName TEXT NOT NULL,
+            Email TEXT UNIQUE NOT NULL,
+            Password TEXT NOT NULL,
+            created_at INTEGER
           );
         `);
 
@@ -164,6 +174,22 @@ export interface Appointment {
   status?: string;
   patient_name?: string;
   patients?: {name?: string, username?: string, condition?: string};
+}
+
+export interface AdminAccount {
+  id?: number;
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+}
+
+export interface PublicAdminAccount {
+  id?: number;
+  firstName: string;
+  lastName: string;
+  email: string;
+  createdAt?: string | number;
 }
 
 // --- Mappings ---
@@ -532,8 +558,230 @@ export async function migrateLocalToCloud(): Promise<{ doctorsMoved: number, pat
   return { doctorsMoved, patientsMoved };
 }
 
-export async function verifyAdmin(username: string, password: string): Promise<boolean> {
-  const { data, error } = await supabase.from('doctors').select('id, password').eq('username', username.trim().toLowerCase()).single();
+const ADMIN_CACHE_KEY = 'meditrack_admin_accounts_enc';
+
+async function saveAdminToLocalCache(record: { firstName: string; lastName: string; email: string; encryptedPassword: string }) {
+  try {
+    const raw = await AsyncStorage.getItem(ADMIN_CACHE_KEY);
+    const list: Array<{ firstName: string; lastName: string; email: string; password: string }> = raw ? JSON.parse(raw) : [];
+    const idx = list.findIndex((a) => a.email.toLowerCase() === record.email.toLowerCase());
+    const entry = {
+      firstName: record.firstName,
+      lastName: record.lastName,
+      email: record.email.toLowerCase(),
+      password: record.encryptedPassword,
+    };
+    if (idx >= 0) {
+      list[idx] = entry;
+    } else {
+      list.push(entry);
+    }
+    await AsyncStorage.setItem(ADMIN_CACHE_KEY, JSON.stringify(list));
+  } catch (e) {
+    console.warn('Local admin cache write skipped:', e);
+  }
+}
+
+export async function addAdmin(admin: AdminAccount): Promise<{ success: boolean; admin: PublicAdminAccount; syncedToSupabase: boolean }> {
+  const firstName = sanitizeInput(admin.firstName);
+  const lastName = sanitizeInput(admin.lastName);
+  const email = sanitizeInput(admin.email).toLowerCase();
+  const encryptedPassword = encryptAdminPassword(email, admin.password);
+
+  let syncedToSupabase = false;
+  let savedId: number | undefined;
+
+  // 1. Primary: Secure Supabase RPC `register_admin` (SECURITY DEFINER, never exposes password)
+  const { data: rpcData, error: rpcError } = await supabase.rpc('register_admin', {
+    p_firstname: firstName,
+    p_lastname: lastName,
+    p_email: email,
+    p_password: encryptedPassword,
+  });
+
+  if (!rpcError && rpcData) {
+    syncedToSupabase = true;
+    const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+    savedId = row?.id;
+  } else if (rpcError?.message?.toLowerCase().includes('already exists') || rpcError?.code === '23505') {
+    throw new Error('An admin account with this email already exists.');
+  } else {
+    // 2. Fallback: Direct Supabase insert into `admin` table (if table exists without RPC)
+    const { data: insertData, error: insertError } = await supabase
+      .from('admin')
+      .insert([
+        {
+          firstname: firstName,
+          lastname: lastName,
+          email,
+          password: encryptedPassword,
+        },
+      ])
+      .select('id, firstname, lastname, email');
+
+    if (!insertError) {
+      syncedToSupabase = true;
+      savedId = insertData?.[0]?.id;
+    } else if (insertError.code === '23505' || insertError.message?.toLowerCase().includes('duplicate')) {
+      throw new Error('An admin account with this email already exists.');
+    } else {
+      console.warn('Supabase admin table insert pending schema migration:', insertError.message);
+    }
+  }
+
+  // 3. Persist encrypted record to local SQLite Admin table
+  try {
+    const db = await getDb();
+    if (db) {
+      const existing = await db.getFirstAsync('SELECT id FROM Admin WHERE lower(Email) = ?', [email]);
+      if (existing && !syncedToSupabase) {
+        throw new Error('An admin account with this email already exists.');
+      }
+      if (!existing) {
+        await db.runAsync(
+          'INSERT INTO Admin (FirstName, LastName, Email, Password, created_at) VALUES (?, ?, ?, ?, ?)',
+          [firstName, lastName, email, encryptedPassword, Date.now()]
+        );
+      }
+    }
+  } catch (localErr: any) {
+    if (localErr?.message?.includes('already exists')) throw localErr;
+    console.warn('Local SQLite Admin insert skipped:', localErr);
+  }
+
+  // 4. Persist encrypted record to encrypted cache fallback (never stores plaintext password)
+  await saveAdminToLocalCache({ firstName, lastName, email, encryptedPassword });
+
+  return {
+    success: true,
+    syncedToSupabase,
+    admin: { id: savedId, firstName, lastName, email },
+  };
+}
+
+export async function updateAdminPassword(
+  firstName: string,
+  lastName: string,
+  email: string,
+  newPassword: string
+): Promise<{ success: boolean; admin: PublicAdminAccount }> {
+  const cleanFirst = sanitizeInput(firstName);
+  const cleanLast = sanitizeInput(lastName);
+  const cleanEmail = sanitizeInput(email).toLowerCase();
+  const encryptedPassword = encryptAdminPassword(cleanEmail, newPassword);
+
+  // 1. Try FastAPI PUT endpoint first
+  const { data: apiData, error: apiError } = await apiFetch('/admin/password', {
+    method: 'PUT',
+    body: JSON.stringify({
+      FirstName: cleanFirst,
+      LastName: cleanLast,
+      Email: cleanEmail,
+      NewPassword: newPassword,
+    }),
+  });
+
+  let updatedInCloud = Boolean(!apiError && apiData?.success);
+
+  // 2. Fallback directly to Supabase secure RPC `update_admin_password`
+  if (!updatedInCloud) {
+    const { data: rpcData, error: rpcError } = await supabase.rpc('update_admin_password', {
+      p_firstname: cleanFirst,
+      p_lastname: cleanLast,
+      p_email: cleanEmail,
+      p_new_password_hash: encryptedPassword,
+    });
+    if (!rpcError && rpcData && (!Array.isArray(rpcData) || rpcData.length > 0)) {
+      updatedInCloud = true;
+    } else {
+      const { data: directData, error: directError } = await supabase
+        .from('admin')
+        .update({ password: encryptedPassword })
+        .ilike('email', cleanEmail)
+        .ilike('firstname', cleanFirst)
+        .ilike('lastname', cleanLast)
+        .select('id, firstname, lastname, email');
+      if (!directError && directData && directData.length > 0) {
+        updatedInCloud = true;
+      }
+    }
+  }
+
+  // 3. Keep local SQLite & cache synchronized with encrypted hash
+  try {
+    const db = await getDb();
+    if (db) {
+      await db.runAsync(
+        'UPDATE Admin SET Password = ? WHERE lower(Email) = ? AND lower(FirstName) = ? AND lower(LastName) = ?',
+        [encryptedPassword, cleanEmail, cleanFirst.toLowerCase(), cleanLast.toLowerCase()]
+      );
+    }
+  } catch (e) {
+    console.warn('Local SQLite Admin password update skipped:', e);
+  }
+  await saveAdminToLocalCache({ firstName: cleanFirst, lastName: cleanLast, email: cleanEmail, encryptedPassword });
+
+  return {
+    success: true,
+    admin: { firstName: cleanFirst, lastName: cleanLast, email: cleanEmail },
+  };
+}
+
+export async function verifyAdmin(identifier: string, password: string): Promise<boolean> {
+  const cleanId = sanitizeInput(identifier).toLowerCase();
+  if (!cleanId || !password) return false;
+
+  const passwordHash = encryptAdminPassword(cleanId, password);
+
+  // 1. Secure Supabase RPC `verify_admin_login` (never retrieves password column to client)
+  try {
+    const { data: rpcResult, error: rpcError } = await supabase.rpc('verify_admin_login', {
+      p_email: cleanId,
+      p_password_hash: passwordHash,
+    });
+    if (!rpcError && rpcResult === true) return true;
+  } catch {}
+
+  // 2. Direct Supabase `admin` table verification (compares one-way encrypted hash only)
+  try {
+    const { data: adminRow, error: adminErr } = await supabase
+      .from('admin')
+      .select('email, password')
+      .ilike('email', cleanId)
+      .single();
+    if (!adminErr && adminRow && verifyAdminPasswordHash(adminRow.email || cleanId, password, adminRow.password)) {
+      return true;
+    }
+  } catch {}
+
+  // 3. Local SQLite Admin table check (compares encrypted hash only)
+  try {
+    const db = await getDb();
+    if (db) {
+      const localAdmin = (await db.getFirstAsync(
+        'SELECT Email, Password FROM Admin WHERE lower(Email) = ?',
+        [cleanId]
+      )) as { Email: string; Password: string } | null;
+      if (localAdmin && verifyAdminPasswordHash(localAdmin.Email, password, localAdmin.Password)) {
+        return true;
+      }
+    }
+  } catch {}
+
+  // 4. Local encrypted cache fallback check
+  try {
+    const raw = await AsyncStorage.getItem(ADMIN_CACHE_KEY);
+    if (raw) {
+      const list: Array<{ email: string; password: string }> = JSON.parse(raw);
+      const found = list.find((a) => a.email.toLowerCase() === cleanId);
+      if (found && verifyAdminPasswordHash(found.email, password, found.password)) {
+        return true;
+      }
+    }
+  } catch {}
+
+  // 5. Legacy fallback: existing `doctors` table admin credentials
+  const { data, error } = await supabase.from('doctors').select('id, password').eq('username', cleanId).single();
   if (error || !data) return false;
   return decryptPassword(data.password) === password;
 }

@@ -8,8 +8,9 @@ import { useVoiceForm } from '../hooks/useVoiceForm';
 
 export default function AdminLogin() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ redirect?: string; reason?: string }>();
+  const params = useLocalSearchParams<{ redirect?: string; reason?: string; registered?: string }>();
   const isDoctorsListRedirect = params.redirect === '/Doctors-list' || params.reason === 'admin_required';
+  const isNewlyRegistered = params.registered === 'true';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -17,7 +18,7 @@ export default function AdminLogin() {
 
   useVoiceForm('admin-login', {
     setField: (field, value) => {
-      if (field === 'username' || field === 'name') setUsername(value);
+      if (field === 'username' || field === 'name' || field === 'email') setUsername(value);
       if (field === 'password') setPassword(value);
     },
     clear: () => {
@@ -97,6 +98,11 @@ export default function AdminLogin() {
             </View>
 
             <View style={styles.form}>
+              {isNewlyRegistered ? (
+                <Text style={styles.successText}>
+                  ✅ Admin account created! Log in with your Email and Password.
+                </Text>
+              ) : null}
               {isDoctorsListRedirect ? (
                 <Text style={styles.noticeText}>
                   🔒 Admin login is required to view the Doctors List page.
@@ -105,12 +111,13 @@ export default function AdminLogin() {
               {error ? <Text style={styles.errorText}>{error}</Text> : null}
               
               <View style={styles.inputContainer}>
-                <Text style={styles.label}>Username</Text>
+                <Text style={styles.label}>Email / Username</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder="Admin Username"
+                  placeholder="Admin Email or Username"
                   value={username}
                   onChangeText={setUsername}
+                  keyboardType="email-address"
                   autoCapitalize="none"
                   autoComplete="off"
                   autoCorrect={false}
@@ -149,6 +156,22 @@ export default function AdminLogin() {
                 )}
               </TouchableOpacity>
             </View>
+          </View>
+
+          {/* Centered Footer Section */}
+          <View style={styles.footerContainer}>
+            <Text style={styles.footerText}>New Admin? </Text>
+            <TouchableOpacity
+              onPress={() =>
+                router.push(
+                  params.redirect
+                    ? { pathname: '/admin-SignUp', params: { redirect: params.redirect } }
+                    : '/admin-SignUp'
+                )
+              }
+            >
+              <Text style={styles.footerLink}>Sign-Up</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -265,5 +288,32 @@ const styles = StyleSheet.create({
     borderColor: '#BEE3F8',
     padding: 12,
     borderRadius: 8,
+  },
+  successText: {
+    color: '#22543D',
+    fontSize: 14,
+    fontWeight: '600',
+    backgroundColor: '#F0FFF4',
+    borderWidth: 1,
+    borderColor: '#9AE6B4',
+    padding: 12,
+    borderRadius: 8,
+  },
+  footerContainer: {
+    flexDirection: 'row',
+    marginTop: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: '100%',
+  },
+  footerText: {
+    fontSize: 15,
+    color: '#4A5568',
+  },
+  footerLink: {
+    fontSize: 15,
+    color: '#3182CE',
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
 });

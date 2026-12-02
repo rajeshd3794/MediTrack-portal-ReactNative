@@ -19,6 +19,7 @@ STRICT NAVIGATION MAPPINGS:
 - Doctor Login: [[NAVIGATE: /doctor-login]]
 - Doctor Registration: [[NAVIGATE: /doctor-signup]]
 - Admin Access: [[NAVIGATE: /admin-login]]
+- Admin Sign-Up: [[NAVIGATE: /admin-SignUp]]
 - Doctors List (Admin Only): NEVER navigate directly to /Doctors-list. Always inform the user that Admin login is required to view the Doctors List and output [[NAVIGATE: /admin-login?redirect=/Doctors-list&reason=admin_required]].
 - Fitness Tracking: [[NAVIGATE: /patient/hub/fitnesstrack]]
 - Wellness/Nutrition Plans: [[NAVIGATE: /patient/hub/pchs]]
@@ -161,6 +162,8 @@ export const AIAssistantChat = ({ onClose }: { onClose?: () => void }) => {
           aiAnswer = "New patients can register in Patient Sign Up [[NAVIGATE: /Sign-up]], and doctors can register in Doctor Sign Up [[NAVIGATE: /doctor-signup]].";
         } else if (query.includes('doctor login') || query.includes('physician')) {
           aiAnswer = "Doctors can securely log in to access clinical records here: [[NAVIGATE: /doctor-login]].";
+        } else if (query.includes('admin sign up') || query.includes('admin signup') || query.includes('admin register')) {
+          aiAnswer = "New administrators can register here: [[NAVIGATE: /admin-SignUp]].";
         } else if (query.includes('admin') || query.includes('administrator')) {
           aiAnswer = "Authorized administrators can access the admin console here: [[NAVIGATE: /admin-login]].";
         } else if (query.includes('patient login') || query.includes('login') || query.includes('sign in')) {
