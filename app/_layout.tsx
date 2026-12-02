@@ -22,6 +22,12 @@ export default function RootLayout() {
         <meta property="og:description" content="Secure and fast healthcare record management." />
         <meta property="og:url" content="https://meditrack-portal.surge.sh/" />
         <meta name="robots" content="index, follow" />
+        <meta name="referrer" content="strict-origin-when-cross-origin" />
+        <meta httpEquiv="X-Content-Type-Options" content="nosniff" />
+        <meta
+          httpEquiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: blob: https:; connect-src 'self' https://sakzbxvbqjsbrwtbedde.supabase.co wss://sakzbxvbqjsbrwtbedde.supabase.co https: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self';"
+        />
         <link rel="canonical" href="https://meditrack-portal.surge.sh/" />
       </Head>
       <Stack screenOptions={{ headerShown: false }}>

@@ -6,6 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { getPatientByUsername, updatePatientAppointment, Patient, updatePatient } from '../../db/db';
 import { useVoiceForm } from '../../hooks/useVoiceForm';
+import { invalidateLoginCache } from '../../services/cacheService';
+import { clearSecureSession } from '../../services/securityService';
 
 export default function PatientSingleRecord() {
   const router = useRouter();
@@ -112,6 +114,9 @@ export default function PatientSingleRecord() {
   
   const handleLogout = async () => {
     try {
+      const currentPatient = await AsyncStorage.getItem('logged_in_patient');
+      await clearSecureSession('patient');
+      await invalidateLoginCache('patient', currentPatient || undefined);
       await AsyncStorage.multiRemove(['logged_in_patient', 'viewing_patient_username']);
       router.replace('/patient-auth');
     } catch (e) {

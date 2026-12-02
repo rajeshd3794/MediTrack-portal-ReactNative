@@ -3,12 +3,13 @@ import hmac
 import os
 import re
 from pathlib import Path
+from typing import Any, Dict, List
 import requests
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from typing import Dict, Any, List
+from core.cache import cache_manager
 from core.database import supabase, SUPABASE_URL
-from core.security import verify_api_key
+from core.security import create_session_token, security_shield, verify_api_key
 
 router = APIRouter(
     prefix="/api/v1/admin",
@@ -85,6 +86,7 @@ async def admin_signup(data: Dict[str, Any]):
         )
         if rpc_resp.status_code != 404 and rpc_resp.data:
             row = rpc_resp.data[0] if isinstance(rpc_resp.data, list) else rpc_resp.data
+            cache_manager.invalidate_login("admin", email)
             return JSONResponse(
                 status_code=201,
                 content={
@@ -111,6 +113,7 @@ async def admin_signup(data: Dict[str, Any]):
             .execute()
         )
         row = created.data[0] if created.data else {"FirstName": first_name, "LastName": last_name, "Email": email}
+        cache_manager.invalidate_login("admin", email)
         return JSONResponse(
             status_code=201,
             content={
@@ -121,19 +124,51 @@ async def admin_signup(data: Dict[str, Any]):
         )
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to register admin account.")
 
 
 @router.post("/login")
-async def admin_login(data: Dict[str, Any]):
+async def admin_login(data: Dict[str, Any], request: Request):
     email = _extract_field(data, "Email", "email", "username").lower()
     password = _extract_field(data, "Password", "password")
 
     if not email or not password:
         raise HTTPException(status_code=400, detail="Email and Password are required.")
 
+    client_ip = (
+        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        or (request.client.host if request.client else "unknown")
+    )
+    bf_key = f"admin:{client_ip}:{email}"
+
+    # 1. Brute-force lockout shield
+    allowed, retry_after = security_shield.check_brute_force(bf_key)
+    if not allowed:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "success": False,
+                "detail": f"Too many failed login attempts. Try again in {retry_after} seconds.",
+            },
+            headers={"Retry-After": str(retry_after)},
+        )
+
     password_hash = encrypt_admin_password(email, password)
+
+    # 2. Reuse verified unchanged login details from multi-tier cache (zero DB hit!)
+    cached_session = cache_manager.get_cached_login("admin", email, password_hash)
+    if cached_session is not None:
+        return JSONResponse(
+            content={
+                "success": True,
+                "message": "Admin login successful.",
+                "cached": True,
+                "session_token": cached_session["session_token"],
+                "data": cached_session.get("data"),
+            },
+            headers={"X-Cache": "HIT", "Cache-Control": "private, max-age=900"},
+        )
 
     try:
         rpc_resp = supabase.rpc(
@@ -142,29 +177,52 @@ async def admin_login(data: Dict[str, Any]):
         )
         if rpc_resp.status_code != 404 and isinstance(rpc_resp.data, bool):
             if not rpc_resp.data:
+                security_shield.record_auth_failure(bf_key, client_ip, "/api/v1/admin/login")
                 raise HTTPException(status_code=401, detail="Invalid admin credentials.")
-            return JSONResponse(content={"success": True, "message": "Admin login successful."})
+
+            security_shield.clear_auth_failures(bf_key)
+            token = create_session_token(subject=email, role="admin", ttl_seconds=86400)
+            session_payload = {"session_token": token, "data": {"Email": email}}
+            cache_manager.cache_login("admin", email, password_hash, session_payload, ttl=900)
+            return JSONResponse(
+                content={
+                    "success": True,
+                    "message": "Admin login successful.",
+                    "cached": False,
+                    "session_token": token,
+                },
+                headers={"X-Cache": "MISS"},
+            )
 
         found = supabase.table("admin").select("id, FirstName, LastName, Email, Password").ilike("Email", email).execute()
         if not found.data:
+            security_shield.record_auth_failure(bf_key, client_ip, "/api/v1/admin/login")
             raise HTTPException(status_code=401, detail="Invalid admin credentials.")
 
         record = found.data[0]
         stored_hash = str(record.get("Password") or record.get("password") or "")
         if not hmac.compare_digest(stored_hash, password_hash):
+            security_shield.record_auth_failure(bf_key, client_ip, "/api/v1/admin/login")
             raise HTTPException(status_code=401, detail="Invalid admin credentials.")
 
+        security_shield.clear_auth_failures(bf_key)
+        token = create_session_token(subject=email, role="admin", ttl_seconds=86400)
+        public_admin = sanitize_public_admin(record)
+        cache_manager.cache_login("admin", email, password_hash, {"session_token": token, "data": public_admin}, ttl=900)
         return JSONResponse(
             content={
                 "success": True,
                 "message": "Admin login successful.",
-                "data": sanitize_public_admin(record),
-            }
+                "cached": False,
+                "session_token": token,
+                "data": public_admin,
+            },
+            headers={"X-Cache": "MISS"},
         )
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Admin authentication failed.")
 
 
 async def _handle_update_admin_password(data: Dict[str, Any]):
@@ -188,7 +246,6 @@ async def _handle_update_admin_password(data: Dict[str, Any]):
     encrypted_new_password = encrypt_admin_password(email, new_password)
 
     try:
-        # 1. Preferred: Secure Supabase RPC (works even with strict RLS blocking direct table access)
         rpc_resp = supabase.rpc(
             "update_admin_password",
             {
@@ -205,6 +262,8 @@ async def _handle_update_admin_password(data: Dict[str, Any]):
                     detail="No matching Admin record found for the provided FirstName, LastName, and Email.",
                 )
             row = rpc_resp.data[0] if isinstance(rpc_resp.data, list) else rpc_resp.data
+            # Immediately invalidate stale cached login credentials for this admin!
+            cache_manager.invalidate_login("admin", email)
             return JSONResponse(
                 content={
                     "success": True,
@@ -213,7 +272,6 @@ async def _handle_update_admin_password(data: Dict[str, Any]):
                 }
             )
 
-        # 2. Fallback: Direct Supabase table lookup & update on existing record
         existing = (
             supabase.table("admin")
             .select("id, FirstName, LastName, Email")
@@ -239,6 +297,7 @@ async def _handle_update_admin_password(data: Dict[str, Any]):
             .execute()
         )
         updated_row = updated.data[0] if updated.data else record
+        cache_manager.invalidate_login("admin", email)
         return JSONResponse(
             content={
                 "success": True,
@@ -248,8 +307,8 @@ async def _handle_update_admin_password(data: Dict[str, Any]):
         )
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=500, detail="Failed to update admin password.")
 
 
 @router.put("/password")
@@ -263,10 +322,6 @@ async def update_admin_password_root(data: Dict[str, Any]):
 
 
 def _ensure_admin_table_in_supabase() -> bool:
-    """
-    Creates the `public.admin` table, columns, triggers, RLS, and RPCs in Supabase
-    when SUPABASE_ACCESS_TOKEN is configured in the backend environment.
-    """
     access_token = os.getenv("SUPABASE_ACCESS_TOKEN", "").strip()
     if not access_token or not SUPABASE_URL:
         return False
@@ -304,11 +359,6 @@ def _decrypt_legacy_v2(enc: str) -> str:
 
 @router.post("/sync")
 async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
-    """
-    Ensures the `admin` table exists in Supabase (when SUPABASE_ACCESS_TOKEN is set)
-    and pushes encrypted Admin records into Supabase `public.admin`.
-    Never exposes or returns plaintext/decrypted passwords.
-    """
     payload = data or {}
     schema_pushed = False
 
@@ -319,7 +369,6 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
 
     records_to_push: Dict[str, Dict[str, str]] = {}
 
-    # 1. Include any records provided in the request payload
     incoming: List[Dict[str, Any]] = payload.get("records") or []
     for item in incoming:
         first_name = _extract_field(item, "FirstName", "firstName", "firstname")
@@ -334,10 +383,9 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
                 "password": encrypt_admin_password(email, password),
             }
 
-    # 2. Optionally migrate Administrator rows from `doctors` table
     if payload.get("migrate_doctors", True):
         try:
-            doc_resp = supabase.table("doctors").select("firstname, lastname, email, username, designation, password").execute()
+            doc_resp = supabase.table("doctors").select("firstname, lastname, email, username, designation, password").limit(200).execute()
             for doc in (doc_resp.data or []):
                 uname = str(doc.get("username") or "").lower()
                 desig = str(doc.get("designation") or "").lower()
@@ -403,6 +451,7 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
         except Exception:
             failed += 1
 
+    cache_manager.invalidate_tags("auth:admin")
     return JSONResponse(
         content={
             "success": failed == 0 or (pushed + existing) > 0,
@@ -414,4 +463,3 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
             "data": synced_records,
         }
     )
-

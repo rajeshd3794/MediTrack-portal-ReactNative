@@ -15,6 +15,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { addAdmin } from '../db/db';
 import { useVoiceForm } from '../hooks/useVoiceForm';
+import { detectSecurityThreat } from '../services/securityService';
 
 export default function AdminSignUp() {
   const router = useRouter();
@@ -65,6 +66,15 @@ export default function AdminSignUp() {
 
     if (!cleanFirst || !cleanLast || !cleanEmail || !password || !confirmPassword) {
       setError('Please fill in all required fields.');
+      return;
+    }
+
+    if (
+      detectSecurityThreat(cleanFirst) ||
+      detectSecurityThreat(cleanLast) ||
+      detectSecurityThreat(cleanEmail)
+    ) {
+      setError('Blocked unsafe characters in registration fields.');
       return;
     }
 

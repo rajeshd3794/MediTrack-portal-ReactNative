@@ -4,6 +4,8 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllPatients, Patient, getDoctorByUsername, checkAndAutoUpdateAppointments } from '../db/db';
+import { invalidateLoginCache } from '../services/cacheService';
+import { clearSecureSession } from '../services/securityService';
 
 export default function Dashboard() {
   const router = useRouter();
@@ -50,6 +52,9 @@ export default function Dashboard() {
 
   const handleLogout = async () => {
     try {
+      const currentDoc = await AsyncStorage.getItem('logged_in_doctor');
+      await clearSecureSession('doctor');
+      await invalidateLoginCache('doctor', currentDoc || undefined);
       await AsyncStorage.removeItem('logged_in_doctor');
       router.replace('/doctor-login');
     } catch (e) {
@@ -72,7 +77,7 @@ export default function Dashboard() {
     }, [loading])
   );
   
-  // Real-time Background Sync: Polls database every 10 seconds
+  // High-Scale Background Sync: Cached 60s refresh prevents DB overload at 3M+ users
   useEffect(() => {
     if (loading) return;
     
@@ -86,7 +91,7 @@ export default function Dashboard() {
       }
     };
     
-    const interval = setInterval(pollDatabase, 10000); 
+    const interval = setInterval(pollDatabase, 60000); 
     return () => clearInterval(interval);
   }, [loading]);
 

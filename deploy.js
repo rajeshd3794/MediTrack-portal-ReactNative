@@ -42,9 +42,25 @@ if (fs.existsSync(NODE_MODULES_PATH)) {
   }
 }
 
+// 3.5 Inject hardened Web security meta tags into index.html before creating 200.html
+const indexHtmlPath = path.join(DIST_DIR, 'index.html');
+if (fs.existsSync(indexHtmlPath)) {
+  console.log('🛡️ Injecting Web Security Shield meta policies into index.html...');
+  let html = fs.readFileSync(indexHtmlPath, 'utf8');
+  const securityMeta = [
+    '<meta name="referrer" content="strict-origin-when-cross-origin" />',
+    '<meta http-equiv="X-Content-Type-Options" content="nosniff" />',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\' \'wasm-unsafe-eval\' blob:; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data: blob: https:; font-src \'self\' data: blob: https:; connect-src \'self\' https://sakzbxvbqjsbrwtbedde.supabase.co wss://sakzbxvbqjsbrwtbedde.supabase.co https: wss:; worker-src \'self\' blob:; object-src \'none\'; base-uri \'self\'; form-action \'self\';" />',
+  ].join('\n    ');
+  if (!html.includes('Content-Security-Policy') && html.includes('</head>')) {
+    html = html.replace('</head>', `    ${securityMeta}\n  </head>`);
+    fs.writeFileSync(indexHtmlPath, html, 'utf8');
+  }
+}
+
 // 4. Create 200.html for SPA routing
 console.log('📄 Creating 200.html for SPA routing...');
-fs.copyFileSync(path.join(DIST_DIR, 'index.html'), path.join(DIST_DIR, '200.html'));
+fs.copyFileSync(indexHtmlPath, path.join(DIST_DIR, '200.html'));
 
 // 4.5 Copy SEO Assets from public/ to dist/
 const PUBLIC_DIR = path.join(__dirname, 'public');
