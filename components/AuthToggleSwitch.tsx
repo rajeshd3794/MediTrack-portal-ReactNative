@@ -6,6 +6,8 @@ import {
   TouchableOpacity,
   Animated,
   PanResponder,
+  StyleProp,
+  ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -20,6 +22,8 @@ interface AuthToggleSwitchProps {
   rightIcon?: keyof typeof Ionicons.glyphMap;
   leftColor?: string;
   rightColor?: string;
+  compact?: boolean;
+  containerStyle?: StyleProp<ViewStyle>;
   testID?: string;
   leftTestID?: string;
   rightTestID?: string;
@@ -34,6 +38,8 @@ export function AuthToggleSwitch({
   rightIcon = 'person-add-outline',
   leftColor = '#1A365D',
   rightColor = '#3182CE',
+  compact = false,
+  containerStyle,
   testID = 'auth-mode-toggle',
   leftTestID = 'toggle-left',
   rightTestID = 'toggle-right',
@@ -76,9 +82,11 @@ export function AuthToggleSwitch({
     outputRange: [leftColor, rightColor],
   });
 
+  const iconSize = compact ? 14 : 18;
+
   return (
     <View
-      style={styles.toggleTrack}
+      style={[styles.toggleTrack, compact && styles.toggleTrackCompact, containerStyle]}
       onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
       accessibilityRole="tablist"
       testID={testID}
@@ -103,7 +111,7 @@ export function AuthToggleSwitch({
       />
 
       <TouchableOpacity
-        style={styles.toggleOption}
+        style={[styles.toggleOption, compact && styles.toggleOptionCompact]}
         onPress={() => onChange('left')}
         activeOpacity={0.85}
         accessibilityRole="tab"
@@ -112,12 +120,14 @@ export function AuthToggleSwitch({
       >
         <Ionicons
           name={leftIcon}
-          size={18}
+          size={iconSize}
           color={activeSide === 'left' ? '#FFFFFF' : '#4A5568'}
         />
         <Text
+          numberOfLines={1}
           style={[
             styles.toggleOptionText,
+            compact && styles.toggleOptionTextCompact,
             activeSide === 'left' && styles.toggleOptionTextActive,
           ]}
         >
@@ -126,7 +136,7 @@ export function AuthToggleSwitch({
       </TouchableOpacity>
 
       <TouchableOpacity
-        style={styles.toggleOption}
+        style={[styles.toggleOption, compact && styles.toggleOptionCompact]}
         onPress={() => onChange('right')}
         activeOpacity={0.85}
         accessibilityRole="tab"
@@ -135,12 +145,14 @@ export function AuthToggleSwitch({
       >
         <Ionicons
           name={rightIcon}
-          size={18}
+          size={iconSize}
           color={activeSide === 'right' ? '#FFFFFF' : '#4A5568'}
         />
         <Text
+          numberOfLines={1}
           style={[
             styles.toggleOptionText,
+            compact && styles.toggleOptionTextCompact,
             activeSide === 'right' && styles.toggleOptionTextActive,
           ]}
         >
@@ -165,6 +177,10 @@ const styles = StyleSheet.create({
     borderColor: '#CBD5E0',
     overflow: 'hidden',
   },
+  toggleTrackCompact: {
+    height: 40,
+    marginBottom: 0,
+  },
   toggleThumb: {
     position: 'absolute',
     top: 4,
@@ -186,10 +202,17 @@ const styles = StyleSheet.create({
     height: '100%',
     zIndex: 1,
   },
+  toggleOptionCompact: {
+    gap: 5,
+    paddingHorizontal: 8,
+  },
   toggleOptionText: {
     fontSize: 15,
     fontWeight: '700',
     color: '#4A5568',
+  },
+  toggleOptionTextCompact: {
+    fontSize: 12,
   },
   toggleOptionTextActive: {
     color: '#FFFFFF',

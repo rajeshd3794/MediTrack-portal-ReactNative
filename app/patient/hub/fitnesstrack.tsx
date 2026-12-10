@@ -1,15 +1,39 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Platform, Dimensions, Alert } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Platform, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useActivity } from '../../../context/ActivityContext';
 import HeartRateMonitor from '../../../components/HeartRateMonitor';
-
-const { width } = Dimensions.get('window');
+import { AuthToggleSwitch, ToggleSide } from '../../../components/AuthToggleSwitch';
 
 export default function PatientFitnessTrack() {
   const router = useRouter();
-  const { steps, calories, duration, isWalking, isTracking, isPocketed, toggleTracking, resetActivity, permissionStatus, locationPermission, isPedometerAvailable } = useActivity();
+  const { steps, calories, duration, isWalking, isTracking, isPocketed, toggleTracking, resetActivity, permissionStatus } = useActivity();
+  const [trackingToggleSide, setTrackingToggleSide] = useState<ToggleSide>(isTracking ? 'left' : 'right');
+  const [navToggleSide, setNavToggleSide] = useState<ToggleSide>('left');
+
+  useEffect(() => {
+    if (isTracking) {
+      setTrackingToggleSide('left');
+    }
+  }, [isTracking]);
+
+  const handleTrackingToggleChange = (side: ToggleSide) => {
+    setTrackingToggleSide(side);
+    if (side === 'left') {
+      toggleTracking();
+    } else {
+      resetActivity();
+    }
+  };
+
+  const handleNavToggleChange = (side: ToggleSide) => {
+    setNavToggleSide(side);
+    const targetRoute = side === 'left' ? '/patient/hub/pchs' : '/patient/hub/fitnessplan';
+    setTimeout(() => {
+      router.push(targetRoute);
+    }, 150);
+  };
   
   // Real-time Heart Rate State
   const [showMonitor, setShowMonitor] = useState(false);
@@ -83,29 +107,45 @@ export default function PatientFitnessTrack() {
       <StatusBar style="dark" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
-          <TouchableOpacity style={styles.backButton} onPress={handleBack}>
-            <Text style={styles.backButtonText}>←</Text>
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Fitness Track</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            {!isTracking ? (
-              <TouchableOpacity
-                style={styles.startHeaderButton}
-                onPress={toggleTracking}
-              >
-                <Text style={styles.startHeaderText}>Start</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={[styles.startHeaderButton, styles.stopHeaderButton]}
-                onPress={toggleTracking}
-              >
-                <Text style={styles.startHeaderText}>Stop</Text>
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity onPress={resetActivity} style={{ marginLeft: 4 }}>
-              <Text style={{ color: '#F56565', fontWeight: '700', fontSize: 13 }}>Reset</Text>
+          <View style={styles.headerTitleRow}>
+            <TouchableOpacity style={styles.backButton} onPress={handleBack}>
+              <Text style={styles.backButtonText}>←</Text>
             </TouchableOpacity>
+            <Text style={styles.headerTitle}>Fitness Track</Text>
+            <View style={{ width: 40 }} />
+          </View>
+
+          <View style={styles.togglesBar}>
+            <AuthToggleSwitch
+              compact
+              activeSide={trackingToggleSide}
+              onChange={handleTrackingToggleChange}
+              leftLabel={isTracking ? 'Stop' : 'Start'}
+              rightLabel="Reset"
+              leftIcon={isTracking ? 'pause-circle-outline' : 'play-circle-outline'}
+              rightIcon="refresh-outline"
+              leftColor={isTracking ? '#D69E2E' : '#2F855A'}
+              rightColor="#E53E3E"
+              containerStyle={styles.trackingToggle}
+              testID="tracking-action-toggle"
+              leftTestID="toggle-start-stop"
+              rightTestID="toggle-reset"
+            />
+            <AuthToggleSwitch
+              compact
+              activeSide={navToggleSide}
+              onChange={handleNavToggleChange}
+              leftLabel="Health Status"
+              rightLabel="Fitness Plan"
+              leftIcon="heart-outline"
+              rightIcon="clipboard-outline"
+              leftColor="#3182CE"
+              rightColor="#1A365D"
+              containerStyle={styles.navToggle}
+              testID="hub-nav-toggle"
+              leftTestID="toggle-health-status"
+              rightTestID="toggle-fitness-plan"
+            />
           </View>
         </View>
       </View>
@@ -252,15 +292,6 @@ export default function PatientFitnessTrack() {
           </View>
         </View>
 
-        <View style={styles.navLinks}>
-           <TouchableOpacity style={styles.navButton} onPress={() => router.push('/patient/hub/pchs')}>
-             <Text style={styles.navButtonText}>Health Status</Text>
-           </TouchableOpacity>
-           <TouchableOpacity style={styles.navButton} onPress={() => router.push('/patient/hub/fitnessplan')}>
-             <Text style={styles.navButtonText}>Fitness Plan</Text>
-           </TouchableOpacity>
-        </View>
-
         <View style={{ height: 40 }} />
         </View>
       </ScrollView>
@@ -282,7 +313,7 @@ const styles = StyleSheet.create({
   },
   header: {
     paddingHorizontal: 24,
-    paddingVertical: 18,
+    paddingVertical: 16,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
@@ -291,9 +322,29 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 720,
     alignSelf: 'center',
+    gap: 14,
+  },
+  headerTitleRow: {
+    width: '100%',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  togglesBar: {
+    width: '100%',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  trackingToggle: {
+    flex: 1,
+    minWidth: 185,
+  },
+  navToggle: {
+    flex: 1.4,
+    minWidth: 250,
   },
   headerTitle: {
     fontSize: 18,
@@ -312,20 +363,6 @@ const styles = StyleSheet.create({
     fontSize: 24,
     color: '#1A365D',
     fontWeight: '700',
-  },
-  startHeaderButton: {
-    backgroundColor: '#48BB78',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  stopHeaderButton: {
-    backgroundColor: '#F6E05E',
-  },
-  startHeaderText: {
-    color: '#1A365D',
-    fontSize: 14,
-    fontWeight: '800',
   },
   trackingActiveIndicator: {
     flexDirection: 'row',
@@ -551,24 +588,5 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: '#F7FAFC',
     marginHorizontal: 12,
-  },
-  navLinks: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 20,
-  },
-  navButton: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#3182CE',
-  },
-  navButtonText: {
-    color: '#3182CE',
-    fontSize: 14,
-    fontWeight: '700',
   },
 });
