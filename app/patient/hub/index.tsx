@@ -1,5 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Platform, Modal, Pressable } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  SafeAreaView,
+  ScrollView,
+  TouchableOpacity,
+  Platform,
+  Modal,
+  Pressable,
+  Animated,
+} from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -18,10 +29,22 @@ export default function PatientHub() {
   const [loading, setLoading] = useState(true);
   const [isNutritionExpanded, setIsNutritionExpanded] = useState(false);
   const [isWorkoutExpanded, setIsWorkoutExpanded] = useState(false);
-  
+
   // Heart Rate Features
   const [isMeasuring, setIsMeasuring] = useState(false);
   const [bpm, setBpm] = useState<number | null>(null);
+
+  // Toggle button animation (0 = closed, 1 = open)
+  const menuToggleAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.spring(menuToggleAnim, {
+      toValue: isMenuOpen ? 1 : 0,
+      tension: 80,
+      friction: 11,
+      useNativeDriver: false,
+    }).start();
+  }, [isMenuOpen, menuToggleAnim]);
 
   useVoiceForm('patient-hub', {
     onHamburgerMenuClick: (mode) => {
@@ -42,16 +65,16 @@ export default function PatientHub() {
   useEffect(() => {
     const fetchPatientData = async () => {
       try {
-        // Read from AsyncStorage for the session first
         const storedUsername = await AsyncStorage.getItem('logged_in_patient');
-        const username = storedUsername || (params.patient as string) || (params.name as string) || 'patient';
-        
+        const username =
+          storedUsername || (params.patient as string) || (params.name as string) || 'patient';
+
         const data = await getPatientByUsername(username);
         if (data) {
           setPatient(data);
         }
       } catch (e) {
-        console.error("Failed to fetch patient data for Hub", e);
+        console.error('Failed to fetch patient data for Hub', e);
       } finally {
         setLoading(false);
       }
@@ -60,8 +83,28 @@ export default function PatientHub() {
     initHealthServices();
   }, [params.patient, params.name]);
 
+  const toggleMenu = () => setIsMenuOpen((prev) => !prev);
 
-  const toggleMenu = () => setIsMenuOpen(!isMenuOpen);
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/patient-records/patient-info');
+    }
+  };
+
+  const toggleTrackBg = menuToggleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#EDF2F7', '#1A365D'],
+  });
+  const toggleBorderColor = menuToggleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#CBD5E0', '#1A365D'],
+  });
+  const toggleKnobBg = menuToggleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#FFFFFF', '#3182CE'],
+  });
 
   if (loading) {
     return (
@@ -74,27 +117,74 @@ export default function PatientHub() {
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
-      
+
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backButtonText}>←</Text>
-        </TouchableOpacity>
-        <View style={{ flex: 1, marginLeft: 16 }}>
-          <Text style={styles.welcomeText}>Patient Portal</Text>
-          <Text style={styles.patientName}>{patient?.name || 'User'}'s Hub</Text>
+        <View style={styles.headerInner}>
+          <TouchableOpacity style={styles.backButton} onPress={handleBack}>
+            <Text style={styles.backButtonText}>←</Text>
+          </TouchableOpacity>
+          <View style={styles.headerTitleGroup}>
+            <Text style={styles.welcomeText}>Patient Portal</Text>
+            <Text style={styles.patientName}>{patient?.name || 'User'}'s Hub</Text>
+          </View>
+
+          {/* Toggle Button with Existing Hamburger Menu Icon + Menu Text inside */}
+          <TouchableOpacity
+            onPress={toggleMenu}
+            activeOpacity={0.85}
+            accessibilityRole="switch"
+            accessibilityLabel="Menu Toggle Button"
+            accessibilityState={{ checked: isMenuOpen }}
+            testID="hamburger-menu"
+          >
+            <Animated.View
+              style={[
+                styles.menuToggleTrack,
+                {
+                  backgroundColor: toggleTrackBg,
+                  borderColor: toggleBorderColor,
+                },
+              ]}
+            >
+              <Animated.View
+                style={[
+                  styles.menuToggleKnob,
+                  { backgroundColor: toggleKnobBg },
+                ]}
+                testID="hamburger-menu-icon"
+              >
+                <View
+                  style={[
+                    styles.hamburgerLine,
+                    isMenuOpen && styles.hamburgerLineActive,
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.hamburgerLine,
+                    isMenuOpen && styles.hamburgerLineActive,
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.hamburgerLine,
+                    isMenuOpen && styles.hamburgerLineActive,
+                  ]}
+                />
+              </Animated.View>
+              <Text
+                style={[
+                  styles.menuToggleText,
+                  isMenuOpen && styles.menuToggleTextActive,
+                ]}
+                testID="menu-toggle-text"
+              >
+                Menu
+              </Text>
+            </Animated.View>
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity 
-          style={styles.hamburgerButton} 
-          onPress={toggleMenu}
-          activeOpacity={0.7}
-          accessibilityLabel="Hamburger Menu"
-          testID="hamburger-menu"
-        >
-          <View style={styles.hamburgerLine} />
-          <View style={styles.hamburgerLine} />
-          <View style={styles.hamburgerLine} />
-        </TouchableOpacity>
       </View>
 
       {/* Menu Modal */}
@@ -105,165 +195,223 @@ export default function PatientHub() {
         onRequestClose={toggleMenu}
       >
         <Pressable style={styles.modalOverlay} onPress={toggleMenu}>
-          <View style={styles.menuDropdown}>
-            <TouchableOpacity style={styles.menuItem} onPress={() => { toggleMenu(); router.push('/patient/hub/pchs'); }}>
-              <Text style={styles.menuItemText}>🩺 Patient Current health status</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => { toggleMenu(); router.push('/patient/hub/fitnessplan'); }}>
-              <Text style={styles.menuItemText}>📋 Patient fitness plan</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.menuItem} onPress={() => { toggleMenu(); router.push('/patient/hub/fitnesstrack'); }}>
-              <Text style={styles.menuItemText}>🏃 Patient fitness track</Text>
-            </TouchableOpacity>
+          <View style={styles.modalDropdownAnchor}>
+            <View style={styles.menuDropdown} testID="hub-menu-dropdown">
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => {
+                  toggleMenu();
+                  router.push('/patient/hub/pchs');
+                }}
+              >
+                <Text style={styles.menuItemText}>🩺 Patient Current health status</Text>
+              </TouchableOpacity>
+              <View style={styles.menuDivider} />
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => {
+                  toggleMenu();
+                  router.push('/patient/hub/fitnessplan');
+                }}
+              >
+                <Text style={styles.menuItemText}>📋 Patient fitness plan</Text>
+              </TouchableOpacity>
+              <View style={styles.menuDivider} />
+              <TouchableOpacity
+                style={styles.menuItem}
+                onPress={() => {
+                  toggleMenu();
+                  router.push('/patient/hub/fitnesstrack');
+                }}
+              >
+                <Text style={styles.menuItemText}>🏃 Patient fitness track</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </Pressable>
       </Modal>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Hub Overview */}
-        <View style={styles.overviewCard}>
-          <Text style={styles.cardTitle}>Daily Overview</Text>
-          <Text style={styles.cardSubtitle}>Your health and fitness goals for today.</Text>
-          
-          <View style={styles.statsGrid}>
-            <View style={styles.statBox}>
-              <Text style={styles.statEmoji}>❤️</Text>
-              <Text style={styles.statValue}>{patient?.status || 'Stable'}</Text>
-              <Text style={styles.statLabel}>Health Status</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Text style={styles.statEmoji}>🔥</Text>
-              <Text style={styles.statValue}>{calories}</Text>
-              <Text style={styles.statLabel}>Calories</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Text style={styles.statEmoji}>👣</Text>
-              <Text style={styles.statValue}>{steps.toLocaleString()}</Text>
-              <Text style={styles.statLabel}>Steps</Text>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.centerContainer}>
+          {/* Hub Overview */}
+          <View style={styles.overviewCard}>
+            <Text style={styles.cardTitle}>Daily Overview</Text>
+            <Text style={styles.cardSubtitle}>Your health and fitness goals for today.</Text>
+
+            <View style={styles.statsGrid}>
+              <View style={styles.statBox}>
+                <Text style={styles.statEmoji}>❤️</Text>
+                <Text style={styles.statValue}>{patient?.status || 'Stable'}</Text>
+                <Text style={styles.statLabel}>Health Status</Text>
+              </View>
+              <View style={styles.statBox}>
+                <Text style={styles.statEmoji}>🔥</Text>
+                <Text style={styles.statValue}>{calories}</Text>
+                <Text style={styles.statLabel}>Calories</Text>
+              </View>
+              <View style={styles.statBox}>
+                <Text style={styles.statEmoji}>👣</Text>
+                <Text style={styles.statValue}>{steps.toLocaleString()}</Text>
+                <Text style={styles.statLabel}>Steps</Text>
+              </View>
             </View>
           </View>
+
+          {/* Real-time Metrics Section */}
+          <Text style={styles.sectionTitle}>Real-time Metrics</Text>
+          <View style={styles.metricsCard}>
+            <View style={styles.metricRow}>
+              <View style={styles.metricInfo}>
+                <Text style={styles.metricLabel}>Heart Rate</Text>
+                <Text style={styles.metricValue}>{bpm ? `${bpm} BPM` : '--'}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.measureBtn}
+                onPress={() => setIsMeasuring(true)}
+              >
+                <Text style={styles.measureBtnText}>Start Measure</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.metricsFooter}>
+              <Text style={styles.footerText}>Live accurate tracking with flash light</Text>
+            </View>
+          </View>
+
+          {/* Conditional Wellness Section for Critical Patients */}
+          {patient?.status === 'Critical' && (
+            <>
+              <Text style={styles.sectionTitle}>Critical Care Wellness</Text>
+
+              <TouchableOpacity
+                style={styles.actionCard}
+                onPress={() => setIsNutritionExpanded(!isNutritionExpanded)}
+                activeOpacity={0.8}
+              >
+                <View style={styles.actionIconContainer}>
+                  <Text style={styles.actionEmoji}>🍎</Text>
+                </View>
+                <View style={styles.actionTextContainer}>
+                  <Text style={styles.actionTitle}>Nutrition Plan</Text>
+                  <Text style={styles.actionDesc}>
+                    {isNutritionExpanded ? 'Hide details' : 'View your personalized diet chart'}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.actionArrow,
+                    { transform: [{ rotate: isNutritionExpanded ? '90deg' : '0deg' }] },
+                  ]}
+                >
+                  →
+                </Text>
+              </TouchableOpacity>
+
+              {isNutritionExpanded && (
+                <View style={styles.expandedContent}>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>
+                      High-protein, low-sodium breakfast (Oatmeal with berries)
+                    </Text>
+                  </View>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>
+                      Leafy green salad with grilled chicken and olive oil
+                    </Text>
+                  </View>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>
+                      Evening snack: Handful of walnuts and 1 apple
+                    </Text>
+                  </View>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>
+                      Hydration: Minimum 2.5 liters of water daily
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={styles.actionCard}
+                onPress={() => setIsWorkoutExpanded(!isWorkoutExpanded)}
+                activeOpacity={0.8}
+              >
+                <View style={styles.actionIconContainer}>
+                  <Text style={styles.actionEmoji}>🧘</Text>
+                </View>
+                <View style={styles.actionTextContainer}>
+                  <Text style={styles.actionTitle}>Workout Routine</Text>
+                  <Text style={styles.actionDesc}>
+                    {isWorkoutExpanded ? 'Hide details' : 'Strength training and cardio'}
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.actionArrow,
+                    { transform: [{ rotate: isWorkoutExpanded ? '90deg' : '0deg' }] },
+                  ]}
+                >
+                  →
+                </Text>
+              </TouchableOpacity>
+
+              {isWorkoutExpanded && (
+                <View style={styles.expandedContent}>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>15 mins low-impact morning stretches</Text>
+                  </View>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>
+                      20 mins light aerobic walk (maintain {'<'} 100 BPM)
+                    </Text>
+                  </View>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>
+                      Breathing exercises (3 sets of 5 mins each)
+                    </Text>
+                  </View>
+                  <View style={styles.planItem}>
+                    <Text style={styles.planDot}>•</Text>
+                    <Text style={styles.planText}>Avoid heavy lifting until next review</Text>
+                  </View>
+                </View>
+              )}
+            </>
+          )}
+
+          {/* Global Wellness */}
+          {patient?.status !== 'Critical' && (
+            <>
+              <Text style={styles.sectionTitle}>My Wellness</Text>
+              <TouchableOpacity style={styles.actionCard}>
+                <View style={styles.actionIconContainer}>
+                  <Text style={styles.actionEmoji}>🏥</Text>
+                </View>
+                <View style={styles.actionTextContainer}>
+                  <Text style={styles.actionTitle}>Standard Health Tips</Text>
+                  <Text style={styles.actionDesc}>General wellness guidelines</Text>
+                </View>
+                <Text style={styles.actionArrow}>→</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          <View style={{ height: 40 }} />
         </View>
-
-        {/* Real-time Metrics Section */}
-        <Text style={styles.sectionTitle}>Real-time Metrics</Text>
-        <View style={styles.metricsCard}>
-          <View style={styles.metricRow}>
-            <View style={styles.metricInfo}>
-              <Text style={styles.metricLabel}>Heart Rate</Text>
-              <Text style={styles.metricValue}>{bpm ? `${bpm} BPM` : '--'}</Text>
-            </View>
-            <TouchableOpacity 
-              style={styles.measureBtn} 
-              onPress={() => setIsMeasuring(true)}
-            >
-              <Text style={styles.measureBtnText}>Start Measure</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.metricsFooter}>
-            <Text style={styles.footerText}>Live accurate tracking with flash light</Text>
-          </View>
-        </View>
-
-        {/* Conditional Wellness Section for Critical Patients */}
-        {patient?.status === 'Critical' && (
-          <>
-            <Text style={styles.sectionTitle}>Critical Care Wellness</Text>
-            
-            <TouchableOpacity 
-              style={styles.actionCard} 
-              onPress={() => setIsNutritionExpanded(!isNutritionExpanded)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.actionIconContainer}>
-                <Text style={styles.actionEmoji}>🍎</Text>
-              </View>
-              <View style={styles.actionTextContainer}>
-                <Text style={styles.actionTitle}>Nutrition Plan</Text>
-                <Text style={styles.actionDesc}>{isNutritionExpanded ? 'Hide details' : 'View your personalized diet chart'}</Text>
-              </View>
-              <Text style={[styles.actionArrow, { transform: [{ rotate: isNutritionExpanded ? '90deg' : '0deg' }] }]}>→</Text>
-            </TouchableOpacity>
-            
-            {isNutritionExpanded && (
-              <View style={styles.expandedContent}>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>High-protein, low-sodium breakfast (Oatmeal with berries)</Text>
-                </View>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>Leafy green salad with grilled chicken and olive oil</Text>
-                </View>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>Evening snack: Handful of walnuts and 1 apple</Text>
-                </View>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>Hydration: Minimum 2.5 liters of water daily</Text>
-                </View>
-              </View>
-            )}
-
-            <TouchableOpacity 
-              style={styles.actionCard}
-              onPress={() => setIsWorkoutExpanded(!isWorkoutExpanded)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.actionIconContainer}>
-                <Text style={styles.actionEmoji}>🧘</Text>
-              </View>
-              <View style={styles.actionTextContainer}>
-                <Text style={styles.actionTitle}>Workout Routine</Text>
-                <Text style={styles.actionDesc}>{isWorkoutExpanded ? 'Hide details' : 'Strength training and cardio'}</Text>
-              </View>
-              <Text style={[styles.actionArrow, { transform: [{ rotate: isWorkoutExpanded ? '90deg' : '0deg' }] }]}>→</Text>
-            </TouchableOpacity>
-
-            {isWorkoutExpanded && (
-              <View style={styles.expandedContent}>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>15 mins low-impact morning stretches</Text>
-                </View>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>20 mins light aerobic walk (maintain {'<'} 100 BPM)</Text>
-                </View>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>Breathing exercises (3 sets of 5 mins each)</Text>
-                </View>
-                <View style={styles.planItem}>
-                  <Text style={styles.planDot}>•</Text>
-                  <Text style={styles.planText}>Avoid heavy lifting until next review</Text>
-                </View>
-              </View>
-            )}
-          </>
-        )}
-
-        {/* Global Wellness (Optional or always visible) */}
-        {patient?.status !== 'Critical' && (
-          <>
-            <Text style={styles.sectionTitle}>My Wellness</Text>
-            <TouchableOpacity style={styles.actionCard}>
-              <View style={styles.actionIconContainer}>
-                <Text style={styles.actionEmoji}>🏥</Text>
-              </View>
-              <View style={styles.actionTextContainer}>
-                <Text style={styles.actionTitle}>Standard Health Tips</Text>
-                <Text style={styles.actionDesc}>General wellness guidelines</Text>
-              </View>
-              <Text style={styles.actionArrow}>→</Text>
-            </TouchableOpacity>
-          </>
-        )}
-
-        <View style={{ height: 40 }} />
       </ScrollView>
 
-      <HeartRateMonitor 
+      <HeartRateMonitor
         visible={isMeasuring}
         onClose={() => setIsMeasuring(false)}
         onResult={(val) => {
@@ -282,15 +430,25 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 40 : 0,
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingBottom: 20,
-    paddingTop: 16,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    paddingHorizontal: 24,
+    paddingBottom: 16,
+    paddingTop: 16,
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  headerTitleGroup: {
+    flex: 1,
+    marginLeft: 16,
+    marginRight: 12,
   },
   welcomeText: {
     fontSize: 14,
@@ -315,27 +473,65 @@ const styles = StyleSheet.create({
     color: '#1A365D',
     fontWeight: '700',
   },
-  hamburgerButton: {
-    padding: 10,
-    backgroundColor: '#EDF2F7',
-    borderRadius: 8,
-    gap: 4,
+  menuToggleTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1.5,
+    paddingVertical: 4,
+    paddingLeft: 4,
+    paddingRight: 14,
+    gap: 8,
+    shadowColor: '#1A365D',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  menuToggleKnob: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 3.5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 3,
+    elevation: 2,
   },
   hamburgerLine: {
-    width: 20,
+    width: 16,
     height: 2,
     backgroundColor: '#1A365D',
     borderRadius: 1,
   },
+  hamburgerLineActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  menuToggleText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1A365D',
+  },
+  menuToggleTextActive: {
+    color: '#FFFFFF',
+  },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.1)',
+    backgroundColor: 'rgba(0,0,0,0.12)',
     justifyContent: 'flex-start',
+    alignItems: 'center',
+  },
+  modalDropdownAnchor: {
+    width: '100%',
+    maxWidth: 768,
     alignItems: 'flex-end',
+    paddingRight: 24,
   },
   menuDropdown: {
-    marginTop: Platform.OS === 'web' ? 70 : 100,
-    marginRight: 24,
+    marginTop: Platform.OS === 'web' ? 76 : 104,
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     width: 280,
@@ -363,12 +559,21 @@ const styles = StyleSheet.create({
   menuDivider: {
     height: 1,
     backgroundColor: '#E2E8F0',
-    marginVertical: 4,
+    marginVertical: 2,
     marginHorizontal: 16,
   },
-  content: {
+  scrollView: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     padding: 24,
+    alignItems: 'center',
+  },
+  centerContainer: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   overviewCard: {
     backgroundColor: '#3182CE',

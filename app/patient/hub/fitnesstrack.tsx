@@ -70,37 +70,52 @@ export default function PatientFitnessTrack() {
     return `${mins}m ${secs}s`;
   };
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/patient/hub');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backButtonText}>←</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Fitness Track</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {!isTracking ? (
-            <TouchableOpacity 
-              style={styles.startHeaderButton} 
-              onPress={toggleTracking}
-            >
-              <Text style={styles.startHeaderText}>Start</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity 
-              style={[styles.startHeaderButton, styles.stopHeaderButton]} 
-              onPress={toggleTracking}
-            >
-              <Text style={styles.startHeaderText}>Stop</Text>
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity onPress={resetActivity} style={{ marginLeft: 4 }}>
-            <Text style={{color: '#F56565', fontWeight: '700', fontSize: 13}}>Reset</Text>
+        <View style={styles.headerInner}>
+          <TouchableOpacity style={styles.backButton} onPress={handleBack}>
+            <Text style={styles.backButtonText}>←</Text>
           </TouchableOpacity>
+          <Text style={styles.headerTitle}>Fitness Track</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {!isTracking ? (
+              <TouchableOpacity
+                style={styles.startHeaderButton}
+                onPress={toggleTracking}
+              >
+                <Text style={styles.startHeaderText}>Start</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[styles.startHeaderButton, styles.stopHeaderButton]}
+                onPress={toggleTracking}
+              >
+                <Text style={styles.startHeaderText}>Stop</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={resetActivity} style={{ marginLeft: 4 }}>
+              <Text style={{ color: '#F56565', fontWeight: '700', fontSize: 13 }}>Reset</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.centerContainer}>
         {/* Activity Summary */}
         <View style={styles.summaryCard}>
           <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16}}>
@@ -247,6 +262,7 @@ export default function PatientFitnessTrack() {
         </View>
 
         <View style={{ height: 40 }} />
+        </View>
       </ScrollView>
 
       <HeartRateMonitor 
@@ -265,13 +281,19 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 40 : 0,
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 18,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   headerTitle: {
     fontSize: 18,
@@ -321,9 +343,18 @@ const styles = StyleSheet.create({
     color: '#48BB78',
     fontWeight: '800',
   },
-  content: {
+  scrollView: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     padding: 24,
+    alignItems: 'center',
+  },
+  centerContainer: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   summaryCard: {
     backgroundColor: '#FFFFFF',
@@ -405,7 +436,8 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   barContainer: {
-    width: (width - 120) / 10,
+    flex: 1,
+    marginHorizontal: 4,
     height: '100%',
     justifyContent: 'flex-end',
   },
