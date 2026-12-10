@@ -72,7 +72,8 @@ export function AuthToggleSwitch({
     })
   ).current;
 
-  const thumbWidth = trackWidth > 10 ? (trackWidth - 10) / 2 : 0;
+  const insetTotal = compact ? 8 : 10;
+  const thumbWidth = trackWidth > insetTotal ? (trackWidth - insetTotal) / 2 : 0;
   const thumbTranslateX = slideAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [0, thumbWidth],
@@ -82,7 +83,7 @@ export function AuthToggleSwitch({
     outputRange: [leftColor, rightColor],
   });
 
-  const iconSize = compact ? 14 : 18;
+  const iconSize = compact ? 13 : 18;
 
   return (
     <View
@@ -96,6 +97,7 @@ export function AuthToggleSwitch({
         pointerEvents="none"
         style={[
           styles.toggleThumb,
+          compact && styles.toggleThumbCompact,
           thumbWidth > 0
             ? {
                 width: thumbWidth,
@@ -104,7 +106,7 @@ export function AuthToggleSwitch({
               }
             : {
                 width: '49%',
-                left: activeSide === 'left' ? 4 : '50%',
+                left: activeSide === 'left' ? (compact ? 3 : 4) : '50%',
                 backgroundColor: activeSide === 'left' ? leftColor : rightColor,
               },
         ]}
@@ -178,7 +180,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   toggleTrackCompact: {
-    height: 40,
+    height: 34,
+    padding: 3,
     marginBottom: 0,
   },
   toggleThumb: {
@@ -193,6 +196,15 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 4,
   },
+  toggleThumbCompact: {
+    top: 3,
+    bottom: 3,
+    left: 3,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 4,
+    elevation: 2,
+  },
   toggleOption: {
     flex: 1,
     flexDirection: 'row',
@@ -203,8 +215,8 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   toggleOptionCompact: {
-    gap: 5,
-    paddingHorizontal: 8,
+    gap: 4,
+    paddingHorizontal: 6,
   },
   toggleOptionText: {
     fontSize: 15,
@@ -212,7 +224,7 @@ const styles = StyleSheet.create({
     color: '#4A5568',
   },
   toggleOptionTextCompact: {
-    fontSize: 12,
+    fontSize: 11.5,
   },
   toggleOptionTextActive: {
     color: '#FFFFFF',
