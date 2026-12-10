@@ -118,21 +118,6 @@ export default function PatientFitnessTrack() {
           <View style={styles.togglesBar}>
             <AuthToggleSwitch
               compact
-              activeSide={trackingToggleSide}
-              onChange={handleTrackingToggleChange}
-              leftLabel={isTracking ? 'Stop' : 'Start'}
-              rightLabel="Reset"
-              leftIcon={isTracking ? 'pause-circle-outline' : 'play-circle-outline'}
-              rightIcon="refresh-outline"
-              leftColor={isTracking ? '#D69E2E' : '#2F855A'}
-              rightColor="#E53E3E"
-              containerStyle={styles.trackingToggle}
-              testID="tracking-action-toggle"
-              leftTestID="toggle-start-stop"
-              rightTestID="toggle-reset"
-            />
-            <AuthToggleSwitch
-              compact
               activeSide={navToggleSide}
               onChange={handleNavToggleChange}
               leftLabel="Health Status"
@@ -158,18 +143,34 @@ export default function PatientFitnessTrack() {
         <View style={styles.centerContainer}>
         {/* Activity Summary */}
         <View style={styles.summaryCard}>
-          <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16}}>
-            <Text style={styles.cardTitle}>Activity Summary</Text>
-            {isTracking ? (
-              <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
+          <View style={styles.summaryHeaderRow}>
+            <View style={styles.summaryTitleGroup}>
+              <Text style={styles.cardTitle}>Activity Summary</Text>
+              {isTracking ? (
                 <View style={styles.trackingActiveIndicator}>
                   <View style={[styles.activeDot, isWalking && { backgroundColor: '#48BB78', transform: [{ scale: stepPulse ? 1.5 : 1 }] }]} />
                   <Text style={styles.activeText}>{isWalking ? 'WALKING...' : 'ACTIVE'}</Text>
                 </View>
-              </View>
-            ) : (
-              <Text style={{fontSize: 12, color: '#A0AEC0', fontWeight: '700'}}>PAUSED</Text>
-            )}
+              ) : (
+                <Text style={styles.pausedText}>PAUSED</Text>
+              )}
+            </View>
+
+            <AuthToggleSwitch
+              compact
+              activeSide={trackingToggleSide}
+              onChange={handleTrackingToggleChange}
+              leftLabel={isTracking ? 'Stop' : 'Start'}
+              rightLabel="Reset"
+              leftIcon={isTracking ? 'pause-circle-outline' : 'play-circle-outline'}
+              rightIcon="refresh-outline"
+              leftColor={isTracking ? '#D69E2E' : '#2F855A'}
+              rightColor="#E53E3E"
+              containerStyle={styles.trackingToggle}
+              testID="tracking-action-toggle"
+              leftTestID="toggle-start-stop"
+              rightTestID="toggle-reset"
+            />
           </View>
           <View style={styles.summaryGrid}>
             <View style={styles.summaryItem}>
@@ -399,11 +400,27 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
+  summaryHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    rowGap: 10,
+    columnGap: 12,
+    marginBottom: 18,
+  },
+  summaryTitleGroup: {
+    gap: 4,
+  },
+  pausedText: {
+    fontSize: 11,
+    color: '#A0AEC0',
+    fontWeight: '700',
+  },
   cardTitle: {
     fontSize: 16,
     fontWeight: '800',
     color: '#2D3748',
-    marginBottom: 16,
   },
   summaryGrid: {
     flexDirection: 'row',
