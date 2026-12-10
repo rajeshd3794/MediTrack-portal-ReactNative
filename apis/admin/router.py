@@ -20,6 +20,11 @@ router = APIRouter(
 ADMIN_HASH_PREFIX = "enc_sha256$"
 ADMIN_HASH_ROUNDS = 1000
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+USERNAME_REGEX = re.compile(r"^[A-Za-z0-9._-]{3,}$")
+DUPLICATE_USERNAME_MESSAGE = (
+    "This username is already taken by another admin user. "
+    "Duplicate usernames are not allowed. Please choose a different username."
+)
 
 
 def encrypt_admin_password(email: str, plain_password: str) -> str:
@@ -42,6 +47,7 @@ def sanitize_public_admin(row: Dict[str, Any]) -> Dict[str, Any]:
         "id": row.get("id"),
         "FirstName": row.get("firstname") or row.get("FirstName"),
         "LastName": row.get("lastname") or row.get("LastName"),
+        "username": row.get("username") or row.get("Username"),
         "Email": row.get("email") or row.get("Email"),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
@@ -59,13 +65,19 @@ def _extract_field(data: Dict[str, Any], *keys: str) -> str:
 async def admin_signup(data: Dict[str, Any]):
     first_name = _extract_field(data, "FirstName", "firstName", "firstname")
     last_name = _extract_field(data, "LastName", "lastName", "lastname")
+    username = _extract_field(data, "username", "Username", "userName").lower()
     email = _extract_field(data, "Email", "email").lower()
     password = _extract_field(data, "Password", "password")
 
-    if not first_name or not last_name or not email or not password:
+    if not first_name or not last_name or not username or not email or not password:
         raise HTTPException(
             status_code=400,
-            detail="FirstName, LastName, Email, and Password are all required.",
+            detail="FirstName, LastName, Username, Email, and Password are all required.",
+        )
+    if not USERNAME_REGEX.match(username):
+        raise HTTPException(
+            status_code=400,
+            detail="Username must be at least 3 characters and contain only letters, numbers, dots, underscores, or hyphens.",
         )
     if not EMAIL_REGEX.match(email):
         raise HTTPException(status_code=400, detail="Invalid Email format.")
@@ -75,11 +87,21 @@ async def admin_signup(data: Dict[str, Any]):
     encrypted_password = encrypt_admin_password(email, password)
 
     try:
+        avail_resp = supabase.rpc("check_admin_username_available", {"p_username": username})
+        if avail_resp.status_code != 404 and avail_resp.data is False:
+            raise HTTPException(status_code=409, detail=DUPLICATE_USERNAME_MESSAGE)
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+    try:
         rpc_resp = supabase.rpc(
             "register_admin",
             {
                 "p_firstname": first_name,
                 "p_lastname": last_name,
+                "p_username": username,
                 "p_email": email,
                 "p_password": encrypted_password,
             },
@@ -96,6 +118,10 @@ async def admin_signup(data: Dict[str, Any]):
                 },
             )
 
+        existing_username = supabase.table("admin").select("id, username").ilike("username", username).execute()
+        if existing_username.data:
+            raise HTTPException(status_code=409, detail=DUPLICATE_USERNAME_MESSAGE)
+
         existing = supabase.table("admin").select("id, Email").ilike("Email", email).execute()
         if existing.data:
             raise HTTPException(status_code=409, detail="An admin with this Email already exists.")
@@ -106,13 +132,19 @@ async def admin_signup(data: Dict[str, Any]):
                 {
                     "FirstName": first_name,
                     "LastName": last_name,
+                    "username": username,
                     "Email": email,
                     "Password": encrypted_password,
                 }
             )
             .execute()
         )
-        row = created.data[0] if created.data else {"FirstName": first_name, "LastName": last_name, "Email": email}
+        row = created.data[0] if created.data else {
+            "FirstName": first_name,
+            "LastName": last_name,
+            "username": username,
+            "Email": email,
+        }
         cache_manager.invalidate_login("admin", email)
         return JSONResponse(
             status_code=201,
@@ -124,6 +156,13 @@ async def admin_signup(data: Dict[str, Any]):
         )
     except HTTPException:
         raise
+    except requests.exceptions.HTTPError as he:
+        err_text = he.response.text.lower() if he.response is not None else ""
+        if "username" in err_text or "already taken" in err_text:
+            raise HTTPException(status_code=409, detail=DUPLICATE_USERNAME_MESSAGE)
+        if "already exists" in err_text or "duplicate" in err_text:
+            raise HTTPException(status_code=409, detail="An admin with this Email already exists.")
+        raise HTTPException(status_code=500, detail="Failed to register admin account.")
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to register admin account.")
 
@@ -374,11 +413,15 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
         first_name = _extract_field(item, "FirstName", "firstName", "firstname")
         last_name = _extract_field(item, "LastName", "lastName", "lastname")
         email = _extract_field(item, "Email", "email").lower()
+        username = _extract_field(item, "username", "Username", "userName").lower()
+        if not username and email:
+            username = re.sub(r"[^a-z0-9._-]", "", email.split("@")[0]) or "admin_user"
         password = _extract_field(item, "Password", "password")
-        if first_name and last_name and email and EMAIL_REGEX.match(email) and password:
+        if first_name and last_name and username and email and EMAIL_REGEX.match(email) and password:
             records_to_push[email] = {
                 "firstname": first_name,
                 "lastname": last_name,
+                "username": username,
                 "email": email,
                 "password": encrypt_admin_password(email, password),
             }
@@ -387,15 +430,17 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
         try:
             doc_resp = supabase.table("doctors").select("firstname, lastname, email, username, designation, password").limit(200).execute()
             for doc in (doc_resp.data or []):
-                uname = str(doc.get("username") or "").lower()
+                uname = str(doc.get("username") or "").strip().lower()
                 desig = str(doc.get("designation") or "").lower()
                 email = str(doc.get("email") or "").strip().lower()
                 if (uname == "admin" or "admin" in desig) and email and EMAIL_REGEX.match(email):
                     if email not in records_to_push:
                         plain_pwd = _decrypt_legacy_v2(str(doc.get("password") or "password123"))
+                        fallback_uname = re.sub(r"[^a-z0-9._-]", "", email.split("@")[0]) or "admin_user"
                         records_to_push[email] = {
                             "firstname": str(doc.get("firstname") or "Admin").strip(),
                             "lastname": str(doc.get("lastname") or "User").strip(),
+                            "username": uname if len(uname) >= 3 else fallback_uname,
                             "email": email,
                             "password": encrypt_admin_password(email, plain_pwd),
                         }
@@ -414,6 +459,7 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
                 {
                     "p_firstname": rec["firstname"],
                     "p_lastname": rec["lastname"],
+                    "p_username": rec["username"],
                     "p_email": rec["email"],
                     "p_password": rec["password"],
                 },
@@ -424,7 +470,10 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
                 synced_records.append(sanitize_public_admin(row))
                 continue
         except requests.exceptions.HTTPError as he:
-            if he.response is not None and "already exists" in he.response.text.lower():
+            if he.response is not None and (
+                "already exists" in he.response.text.lower()
+                or "already taken" in he.response.text.lower()
+            ):
                 existing += 1
                 synced_records.append(sanitize_public_admin(rec))
                 continue
@@ -432,7 +481,7 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
             pass
 
         try:
-            found = supabase.table("admin").select("id, FirstName, LastName, Email").ilike("Email", rec["email"]).execute()
+            found = supabase.table("admin").select("id, FirstName, LastName, username, Email").ilike("Email", rec["email"]).execute()
             if found.data:
                 existing += 1
                 synced_records.append(sanitize_public_admin(found.data[0]))
@@ -440,6 +489,7 @@ async def push_admin_table_to_supabase(data: Dict[str, Any] = None):
                 ins = supabase.table("admin").insert({
                     "FirstName": rec["firstname"],
                     "LastName": rec["lastname"],
+                    "username": rec["username"],
                     "Email": rec["email"],
                     "Password": rec["password"],
                 }).execute()

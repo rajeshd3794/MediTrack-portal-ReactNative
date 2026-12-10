@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -13,9 +13,15 @@ import {
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { addAdmin } from '../db/db';
+import {
+  addAdmin,
+  checkAdminUsernameAvailable,
+  DUPLICATE_ADMIN_USERNAME_MESSAGE,
+} from '../db/db';
 import { useVoiceForm } from '../hooks/useVoiceForm';
 import { detectSecurityThreat } from '../services/securityService';
+
+const USERNAME_REGEX = /^[a-z0-9._-]{3,}$/;
 
 export default function AdminSignUp() {
   const router = useRouter();
@@ -23,12 +29,91 @@ export default function AdminSignUp() {
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [usernameStatus, setUsernameStatus] = useState<
+    'idle' | 'checking' | 'available' | 'taken' | 'invalid'
+  >('idle');
+  const [usernameFeedback, setUsernameFeedback] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+
+  // Live debounced username availability check
+  useEffect(() => {
+    const clean = username.trim().toLowerCase();
+    if (!clean) {
+      setUsernameStatus('idle');
+      setUsernameFeedback('');
+      return;
+    }
+
+    if (detectSecurityThreat(clean)) {
+      setUsernameStatus('invalid');
+      setUsernameFeedback('Blocked unsafe characters in username.');
+      return;
+    }
+
+    if (!USERNAME_REGEX.test(clean)) {
+      setUsernameStatus('invalid');
+      setUsernameFeedback(
+        'Username must be at least 3 characters (letters, numbers, ".", "_", or "-").'
+      );
+      return;
+    }
+
+    let cancelled = false;
+    setUsernameStatus('checking');
+    setUsernameFeedback('Checking username availability...');
+
+    const timer = setTimeout(async () => {
+      try {
+        const available = await checkAdminUsernameAvailable(clean);
+        if (cancelled) return;
+        if (available) {
+          setUsernameStatus('available');
+          setUsernameFeedback('Username is available.');
+        } else {
+          setUsernameStatus('taken');
+          setUsernameFeedback(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+        }
+      } catch {
+        if (!cancelled) {
+          setUsernameStatus('idle');
+          setUsernameFeedback('');
+        }
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [username]);
+
+  const handleUsernameBlur = async () => {
+    const clean = username.trim().toLowerCase();
+    if (!clean || !USERNAME_REGEX.test(clean) || detectSecurityThreat(clean)) {
+      return;
+    }
+    setUsernameStatus('checking');
+    setUsernameFeedback('Checking username availability...');
+    try {
+      const available = await checkAdminUsernameAvailable(clean);
+      if (available) {
+        setUsernameStatus('available');
+        setUsernameFeedback('Username is available.');
+      } else {
+        setUsernameStatus('taken');
+        setUsernameFeedback(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+      }
+    } catch {
+      setUsernameStatus('idle');
+      setUsernameFeedback('');
+    }
+  };
 
   useVoiceForm('admin-signup', {
     setField: (field, value) => {
@@ -39,6 +124,7 @@ export default function AdminSignUp() {
       }
       if (field === 'firstName') setFirstName(value);
       if (field === 'lastName') setLastName(value);
+      if (field === 'username') setUsername(value);
       if (field === 'email') setEmail(value);
       if (field === 'password') {
         setPassword(value);
@@ -49,9 +135,12 @@ export default function AdminSignUp() {
     clear: () => {
       setFirstName('');
       setLastName('');
+      setUsername('');
       setEmail('');
       setPassword('');
       setConfirmPassword('');
+      setUsernameStatus('idle');
+      setUsernameFeedback('');
       setError('');
     },
     submit: () => handleRegister(),
@@ -62,9 +151,10 @@ export default function AdminSignUp() {
 
     const cleanFirst = firstName.trim();
     const cleanLast = lastName.trim();
+    const cleanUsername = username.trim().toLowerCase();
     const cleanEmail = email.trim().toLowerCase();
 
-    if (!cleanFirst || !cleanLast || !cleanEmail || !password || !confirmPassword) {
+    if (!cleanFirst || !cleanLast || !cleanUsername || !cleanEmail || !password || !confirmPassword) {
       setError('Please fill in all required fields.');
       return;
     }
@@ -72,9 +162,19 @@ export default function AdminSignUp() {
     if (
       detectSecurityThreat(cleanFirst) ||
       detectSecurityThreat(cleanLast) ||
+      detectSecurityThreat(cleanUsername) ||
       detectSecurityThreat(cleanEmail)
     ) {
       setError('Blocked unsafe characters in registration fields.');
+      return;
+    }
+
+    if (!USERNAME_REGEX.test(cleanUsername)) {
+      const formatMsg =
+        'Username must be at least 3 characters and contain only letters, numbers, dots, underscores, or hyphens.';
+      setUsernameStatus('invalid');
+      setUsernameFeedback(formatMsg);
+      setError(formatMsg);
       return;
     }
 
@@ -96,9 +196,18 @@ export default function AdminSignUp() {
 
     setIsLoading(true);
     try {
+      const isAvailable = await checkAdminUsernameAvailable(cleanUsername);
+      if (!isAvailable) {
+        setUsernameStatus('taken');
+        setUsernameFeedback(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+        setError(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+        return;
+      }
+
       await addAdmin({
         firstName: cleanFirst,
         lastName: cleanLast,
+        username: cleanUsername,
         email: cleanEmail,
         password,
       });
@@ -114,7 +223,17 @@ export default function AdminSignUp() {
       }, 1200);
     } catch (e: any) {
       console.error('Admin registration failed:', e);
-      setError(e?.message || 'Registration failed. Please try again.');
+      const message = e?.message || 'Registration failed. Please try again.';
+      if (
+        message.toLowerCase().includes('username') ||
+        message.toLowerCase().includes('already taken')
+      ) {
+        setUsernameStatus('taken');
+        setUsernameFeedback(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+        setError(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+      } else {
+        setError(message);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -173,6 +292,42 @@ export default function AdminSignUp() {
               </View>
 
               <View style={styles.inputContainer}>
+                <Text style={styles.label}>Username</Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    (usernameStatus === 'taken' || usernameStatus === 'invalid') && styles.inputError,
+                    usernameStatus === 'available' && styles.inputSuccess,
+                  ]}
+                  placeholder="Choose a unique username"
+                  value={username}
+                  onChangeText={(text) => {
+                    setUsername(text);
+                    if (error) setError('');
+                  }}
+                  onBlur={handleUsernameBlur}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  testID="admin-signup-username"
+                  placeholderTextColor="#A0AEC0"
+                />
+                {usernameFeedback ? (
+                  <Text
+                    style={
+                      usernameStatus === 'taken' || usernameStatus === 'invalid'
+                        ? styles.fieldErrorText
+                        : usernameStatus === 'available'
+                          ? styles.fieldSuccessText
+                          : styles.fieldCheckingText
+                    }
+                    testID="admin-username-feedback"
+                  >
+                    {usernameFeedback}
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={styles.inputContainer}>
                 <Text style={styles.label}>Email</Text>
                 <TextInput
                   style={styles.input}
@@ -220,7 +375,10 @@ export default function AdminSignUp() {
               </View>
 
               <TouchableOpacity
-                style={[styles.registerButton, isLoading && styles.registerButtonDisabled]}
+                style={[
+                  styles.registerButton,
+                  (isLoading || usernameStatus === 'taken') && styles.registerButtonDisabled,
+                ]}
                 onPress={handleRegister}
                 disabled={isLoading || success}
               >
@@ -321,6 +479,30 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#2D3748',
   },
+  inputError: {
+    borderColor: '#E53E3E',
+    backgroundColor: '#FFF5F5',
+  },
+  inputSuccess: {
+    borderColor: '#38A169',
+  },
+  fieldErrorText: {
+    color: '#E53E3E',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -2,
+  },
+  fieldSuccessText: {
+    color: '#2F855A',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -2,
+  },
+  fieldCheckingText: {
+    color: '#718096',
+    fontSize: 12,
+    marginTop: -2,
+  },
   mismatchText: {
     color: '#E53E3E',
     fontSize: 12,
@@ -382,4 +564,3 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 });
-

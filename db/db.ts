@@ -96,6 +96,7 @@ async function getDb() {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             FirstName TEXT NOT NULL,
             LastName TEXT NOT NULL,
+            username TEXT UNIQUE,
             Email TEXT UNIQUE NOT NULL,
             Password TEXT NOT NULL,
             created_at INTEGER
@@ -105,6 +106,13 @@ async function getDb() {
           CREATE INDEX IF NOT EXISTS idx_local_history_username ON PatientHistory(patientUsername);
           CREATE INDEX IF NOT EXISTS idx_local_appts_date ON Appointments(appointment_date);
         `);
+
+        try {
+          await db.execAsync('ALTER TABLE Admin ADD COLUMN username TEXT;');
+        } catch (e) {}
+        try {
+          await db.execAsync('CREATE UNIQUE INDEX IF NOT EXISTS idx_local_admin_username ON Admin(lower(username));');
+        } catch (e) {}
 
         // Seed default doctor
         try {
@@ -199,6 +207,7 @@ export interface AdminAccount {
   id?: number;
   firstName: string;
   lastName: string;
+  username: string;
   email: string;
   password: string;
 }
@@ -207,6 +216,7 @@ export interface PublicAdminAccount {
   id?: number;
   firstName: string;
   lastName: string;
+  username?: string;
   email: string;
   createdAt?: string | number;
 }
@@ -1048,6 +1058,70 @@ export async function deleteAppointment(id: string | number): Promise<void> {
 
 // --- Admin & Cloud Sync Logic ---
 
+export const DUPLICATE_ADMIN_USERNAME_MESSAGE =
+  'This username is already taken by another admin user. Duplicate usernames are not allowed. Please choose a different username.';
+
+function deriveFallbackAdminUsername(email: string): string {
+  const localPart = email.split('@')[0]?.replace(/[^a-z0-9._-]/gi, '').toLowerCase() || '';
+  return localPart.length >= 3 ? localPart : `admin_${localPart || 'user'}`;
+}
+
+export async function checkAdminUsernameAvailable(username: string): Promise<boolean> {
+  const cleanUsername = sanitizeInput(username).toLowerCase();
+  if (cleanUsername.length < 3 || !/^[a-z0-9._-]+$/.test(cleanUsername) || detectSecurityThreat(cleanUsername)) {
+    return false;
+  }
+
+  // 1. Primary: Live Supabase SECURITY DEFINER RPC (respects RLS; returns boolean only)
+  try {
+    const { data, error } = await supabase.rpc('check_admin_username_available', {
+      p_username: cleanUsername,
+    });
+    if (!error && typeof data === 'boolean') {
+      return data;
+    }
+  } catch (e) {
+    console.warn('Supabase username availability RPC fallback:', e);
+  }
+
+  // 2. Fallback: Direct Supabase query if permitted
+  try {
+    const { data, error } = await supabase
+      .from('admin')
+      .select('id')
+      .ilike('username', cleanUsername)
+      .limit(1);
+    if (!error && Array.isArray(data)) {
+      if (data.length > 0) return false;
+    }
+  } catch {}
+
+  // 3. Local SQLite check
+  try {
+    const db = await getDb();
+    if (db) {
+      const localMatch = await db.getFirstAsync(
+        'SELECT id FROM Admin WHERE lower(username) = ?',
+        [cleanUsername]
+      );
+      if (localMatch) return false;
+    }
+  } catch {}
+
+  // 4. Local encrypted cache fallback check
+  try {
+    const raw = await AsyncStorage.getItem(ADMIN_CACHE_KEY);
+    if (raw) {
+      const list: Array<{ username?: string }> = JSON.parse(raw);
+      if (list.some((a) => (a.username || '').toLowerCase() === cleanUsername)) {
+        return false;
+      }
+    }
+  } catch {}
+
+  return true;
+}
+
 export async function pushAdminTableToSupabase(): Promise<{
   pushed: number;
   existing: number;
@@ -1057,7 +1131,7 @@ export async function pushAdminTableToSupabase(): Promise<{
 }> {
   const pendingMap = new Map<
     string,
-    { firstName: string; lastName: string; email: string; encryptedPassword: string }
+    { firstName: string; lastName: string; username: string; email: string; encryptedPassword: string }
   >();
 
   // 1. Collect encrypted records from local SQLite Admin table
@@ -1065,14 +1139,17 @@ export async function pushAdminTableToSupabase(): Promise<{
     const db = await getDb();
     if (db) {
       const localRows = (await db.getAllAsync(
-        'SELECT FirstName, LastName, Email, Password FROM Admin'
-      )) as Array<{ FirstName: string; LastName: string; Email: string; Password: string }>;
+        'SELECT FirstName, LastName, username, Email, Password FROM Admin'
+      )) as Array<{ FirstName: string; LastName: string; username?: string; Email: string; Password: string }>;
       for (const row of localRows) {
         const email = sanitizeInput(row.Email).toLowerCase();
         if (!email) continue;
+        const username =
+          sanitizeInput(row.username || '').toLowerCase() || deriveFallbackAdminUsername(email);
         pendingMap.set(email, {
           firstName: sanitizeInput(row.FirstName),
           lastName: sanitizeInput(row.LastName),
+          username,
           email,
           encryptedPassword: encryptAdminPassword(email, row.Password),
         });
@@ -1086,14 +1163,17 @@ export async function pushAdminTableToSupabase(): Promise<{
   try {
     const raw = await AsyncStorage.getItem(ADMIN_CACHE_KEY);
     if (raw) {
-      const cached: Array<{ firstName: string; lastName: string; email: string; password: string }> =
+      const cached: Array<{ firstName: string; lastName: string; username?: string; email: string; password: string }> =
         JSON.parse(raw);
       for (const item of cached) {
         const email = sanitizeInput(item.email).toLowerCase();
         if (!email) continue;
+        const username =
+          sanitizeInput(item.username || '').toLowerCase() || deriveFallbackAdminUsername(email);
         pendingMap.set(email, {
           firstName: sanitizeInput(item.firstName),
           lastName: sanitizeInput(item.lastName),
+          username,
           email,
           encryptedPassword: encryptAdminPassword(email, item.password),
         });
@@ -1109,6 +1189,7 @@ export async function pushAdminTableToSupabase(): Promise<{
     pendingMap.set(defaultEmail, {
       firstName: 'Admin',
       lastName: 'User',
+      username: 'admin',
       email: defaultEmail,
       encryptedPassword: encryptAdminPassword(defaultEmail, 'password123'),
     });
@@ -1125,6 +1206,7 @@ export async function pushAdminTableToSupabase(): Promise<{
         records: records.map((r) => ({
           FirstName: r.firstName,
           LastName: r.lastName,
+          username: r.username,
           Email: r.email,
           Password: r.encryptedPassword,
         })),
@@ -1153,6 +1235,7 @@ export async function pushAdminTableToSupabase(): Promise<{
     const { error: rpcError } = await supabase.rpc('register_admin', {
       p_firstname: rec.firstName,
       p_lastname: rec.lastName,
+      p_username: rec.username,
       p_email: rec.email,
       p_password: rec.encryptedPassword,
     });
@@ -1164,7 +1247,8 @@ export async function pushAdminTableToSupabase(): Promise<{
 
     if (
       rpcError.code === '23505' ||
-      rpcError.message?.toLowerCase().includes('already exists')
+      rpcError.message?.toLowerCase().includes('already exists') ||
+      rpcError.message?.toLowerCase().includes('already taken')
     ) {
       existing++;
       continue;
@@ -1174,6 +1258,7 @@ export async function pushAdminTableToSupabase(): Promise<{
       {
         FirstName: rec.firstName,
         LastName: rec.lastName,
+        username: rec.username,
         Email: rec.email,
         Password: rec.encryptedPassword,
       },
@@ -1259,18 +1344,20 @@ const ADMIN_CACHE_KEY = 'meditrack_admin_accounts_enc';
 async function saveAdminToLocalCache(record: {
   firstName: string;
   lastName: string;
+  username?: string;
   email: string;
   encryptedPassword: string;
 }) {
   try {
     const raw = await AsyncStorage.getItem(ADMIN_CACHE_KEY);
-    const list: Array<{ firstName: string; lastName: string; email: string; password: string }> = raw
+    const list: Array<{ firstName: string; lastName: string; username?: string; email: string; password: string }> = raw
       ? JSON.parse(raw)
       : [];
     const idx = list.findIndex((a) => a.email.toLowerCase() === record.email.toLowerCase());
     const entry = {
       firstName: record.firstName,
       lastName: record.lastName,
+      username: (record.username || (idx >= 0 ? list[idx].username : undefined) || deriveFallbackAdminUsername(record.email)).toLowerCase(),
       email: record.email.toLowerCase(),
       password: record.encryptedPassword,
     };
@@ -1290,16 +1377,41 @@ export async function addAdmin(
 ): Promise<{ success: boolean; admin: PublicAdminAccount; syncedToSupabase: boolean }> {
   const firstName = assertSafeInput(admin.firstName, 'First Name');
   const lastName = assertSafeInput(admin.lastName, 'Last Name');
+  const username = assertSafeInput(admin.username, 'Username').toLowerCase();
   const email = assertSafeInput(admin.email, 'Email').toLowerCase();
+
+  if (username.length < 3 || !/^[a-z0-9._-]+$/.test(username)) {
+    throw new Error(
+      'Username must be at least 3 characters and contain only letters, numbers, dots, underscores, or hyphens.'
+    );
+  }
+
+  // Pre-check username availability so duplicate usernames are immediately blocked with a clear validation message
+  const isAvailable = await checkAdminUsernameAvailable(username);
+  if (!isAvailable) {
+    throw new Error(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+  }
+
   const encryptedPassword = encryptAdminPassword(email, admin.password);
 
   let syncedToSupabase = false;
   let savedId: number | undefined;
 
-  // 1. Primary: Secure Supabase RPC `register_admin` (SECURITY DEFINER, never exposes password)
+  const isDuplicateUsernameError = (msg?: string) => {
+    const lower = (msg || '').toLowerCase();
+    return (
+      lower.includes('username') ||
+      lower.includes('already taken') ||
+      lower.includes('admin_username_unique') ||
+      lower.includes('idx_admin_username_unique_lower')
+    );
+  };
+
+  // 1. Primary: Secure Supabase RPC `register_admin` (SECURITY DEFINER, enforces unique username & email)
   const { data: rpcData, error: rpcError } = await supabase.rpc('register_admin', {
     p_firstname: firstName,
     p_lastname: lastName,
+    p_username: username,
     p_email: email,
     p_password: encryptedPassword,
   });
@@ -1308,6 +1420,8 @@ export async function addAdmin(
     syncedToSupabase = true;
     const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
     savedId = row?.id;
+  } else if (isDuplicateUsernameError(rpcError?.message)) {
+    throw new Error(DUPLICATE_ADMIN_USERNAME_MESSAGE);
   } else if (
     rpcError?.message?.toLowerCase().includes('already exists') ||
     rpcError?.code === '23505'
@@ -1320,15 +1434,18 @@ export async function addAdmin(
         {
           FirstName: firstName,
           LastName: lastName,
+          username,
           Email: email,
           Password: encryptedPassword,
         },
       ])
-      .select('id, FirstName, LastName, Email');
+      .select('id, FirstName, LastName, username, Email');
 
     if (!insertError) {
       syncedToSupabase = true;
       savedId = insertData?.[0]?.id;
+    } else if (isDuplicateUsernameError(insertError.message)) {
+      throw new Error(DUPLICATE_ADMIN_USERNAME_MESSAGE);
     } else if (
       insertError.code === '23505' ||
       insertError.message?.toLowerCase().includes('duplicate')
@@ -1345,32 +1462,45 @@ export async function addAdmin(
   try {
     const db = await getDb();
     if (db) {
+      const existingByUsername = await db.getFirstAsync(
+        'SELECT id FROM Admin WHERE lower(username) = ?',
+        [username]
+      );
+      if (existingByUsername && !syncedToSupabase) {
+        throw new Error(DUPLICATE_ADMIN_USERNAME_MESSAGE);
+      }
       const existing = await db.getFirstAsync('SELECT id FROM Admin WHERE lower(Email) = ?', [
         email,
       ]);
       if (existing && !syncedToSupabase) {
         throw new Error('An admin account with this email already exists.');
       }
-      if (!existing) {
+      if (!existing && !existingByUsername) {
         await db.runAsync(
-          'INSERT INTO Admin (FirstName, LastName, Email, Password, created_at) VALUES (?, ?, ?, ?, ?)',
-          [firstName, lastName, email, encryptedPassword, Date.now()]
+          'INSERT INTO Admin (FirstName, LastName, username, Email, Password, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          [firstName, lastName, username, email, encryptedPassword, Date.now()]
         );
       }
     }
   } catch (localErr: any) {
-    if (localErr?.message?.includes('already exists')) throw localErr;
+    if (
+      localErr?.message?.includes('already exists') ||
+      localErr?.message?.includes('already taken') ||
+      localErr?.message?.includes('Duplicate usernames')
+    ) {
+      throw localErr;
+    }
     console.warn('Local SQLite Admin insert skipped:', localErr);
   }
 
   // 4. Persist encrypted record to encrypted cache fallback (never stores plaintext password)
-  await saveAdminToLocalCache({ firstName, lastName, email, encryptedPassword });
+  await saveAdminToLocalCache({ firstName, lastName, username, email, encryptedPassword });
   await invalidateLoginCache('admin', email);
 
   return {
     success: true,
     syncedToSupabase,
-    admin: { id: savedId, firstName, lastName, email },
+    admin: { id: savedId, firstName, lastName, username, email },
   };
 }
 
