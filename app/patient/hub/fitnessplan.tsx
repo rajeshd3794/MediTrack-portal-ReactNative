@@ -44,18 +44,33 @@ export default function PatientFitnessPlan() {
     }
   ];
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/patient/hub');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backButtonText}>←</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Fitness Journey</Text>
-        <View style={{ width: 40 }} />
+        <View style={styles.headerInner}>
+          <TouchableOpacity style={styles.backButton} onPress={handleBack}>
+            <Text style={styles.backButtonText}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Fitness Journey</Text>
+          <View style={{ width: 40 }} />
+        </View>
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.centerContainer}>
         <View style={styles.introCard}>
           <Text style={styles.introTitle}>Your Personalized Roadmap</Text>
           <Text style={styles.introSubtitle}>
@@ -90,6 +105,7 @@ export default function PatientFitnessPlan() {
           ))}
         </View>
         <View style={{ height: 40 }} />
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -102,13 +118,19 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 40 : 0,
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 18,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   headerTitle: {
     fontSize: 18,
@@ -128,9 +150,18 @@ const styles = StyleSheet.create({
     color: '#1A365D',
     fontWeight: '700',
   },
-  content: {
+  scrollView: {
     flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     padding: 24,
+    alignItems: 'center',
+  },
+  centerContainer: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   introCard: {
     backgroundColor: '#FFFFFF',
