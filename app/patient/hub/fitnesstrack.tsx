@@ -336,15 +336,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   trackingToggle: {
-    flex: 1,
-    minWidth: 185,
+    width: 150,
   },
   navToggle: {
-    flex: 1.4,
-    minWidth: 250,
+    width: 224,
   },
   headerTitle: {
     fontSize: 18,
