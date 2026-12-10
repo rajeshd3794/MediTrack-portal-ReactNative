@@ -153,6 +153,7 @@ async function main() {
   recordsMap.set('admin@medicore.com', {
     firstname: 'Admin',
     lastname: 'User',
+    username: 'admin',
     email: 'admin@medicore.com',
     password: encryptAdminPassword('admin@medicore.com', 'password123'),
   });
@@ -168,9 +169,11 @@ async function main() {
       const email = (d.email || '').trim().toLowerCase();
       if (!email || !email.includes('@')) continue;
       const plainPwd = decryptLegacyV2(d.password || 'password123');
+      const fallbackUsername = email.split('@')[0].replace(/[^a-z0-9._-]/g, '') || 'admin_user';
       recordsMap.set(email, {
         firstname: (d.firstname || 'Admin').trim(),
         lastname: (d.lastname || 'User').trim(),
+        username: (d.username || fallbackUsername).trim().toLowerCase(),
         email,
         password: encryptAdminPassword(email, plainPwd),
       });
@@ -185,18 +188,22 @@ async function main() {
     const { error: rpcErr } = await supabase.rpc('register_admin', {
       p_firstname: record.firstname,
       p_lastname: record.lastname,
+      p_username: record.username,
       p_email: record.email,
       p_password: record.password,
     });
 
     if (!rpcErr) {
       pushed++;
-      console.log(`   ✅ Pushed admin: ${record.firstname} ${record.lastname} (${record.email}) [password encrypted]`);
+      console.log(`   ✅ Pushed admin: ${record.firstname} ${record.lastname} (@${record.username}, ${record.email}) [password encrypted]`);
       continue;
     }
 
-    if (rpcErr.message && rpcErr.message.toLowerCase().includes('already exists')) {
-      console.log(`   ℹ️  Admin already exists in Supabase: ${record.email}`);
+    if (
+      rpcErr.code === '23505' ||
+      (rpcErr.message && (rpcErr.message.toLowerCase().includes('already exists') || rpcErr.message.toLowerCase().includes('already taken')))
+    ) {
+      console.log(`   ℹ️  Admin already exists in Supabase: @${record.username} (${record.email})`);
       pushed++;
       continue;
     }
@@ -207,6 +214,7 @@ async function main() {
         {
           FirstName: record.firstname,
           LastName: record.lastname,
+          username: record.username,
           Email: record.email,
           Password: record.password,
         },
@@ -217,12 +225,12 @@ async function main() {
       console.error(`   ❌ Failed to push ${record.email}:`, upsertErr.message);
     } else {
       pushed++;
-      console.log(`   ✅ Upserted admin: ${record.firstname} ${record.lastname} (${record.email}) [password encrypted]`);
+      console.log(`   ✅ Upserted admin: ${record.firstname} ${record.lastname} (@${record.username}, ${record.email}) [password encrypted]`);
     }
   }
 
   // Verify via password-free public view
-  const { data: verified } = await supabase.from('admin_public').select('id, FirstName, LastName, Email');
+  const { data: verified } = await supabase.from('admin_public').select('id, FirstName, LastName, username, Email');
   console.log(`\n🎉 Admin push complete! Records synced: ${pushed}/${adminRecords.length}`);
   if (verified) {
     console.table(verified);
