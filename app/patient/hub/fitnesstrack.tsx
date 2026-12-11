@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,12 +9,14 @@ import {
   Platform,
   Alert,
 } from 'react-native';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useActivity } from '../../../context/ActivityContext';
 import HeartRateMonitor from '../../../components/HeartRateMonitor';
 import { AuthToggleSwitch, ToggleSide } from '../../../components/AuthToggleSwitch';
 import { SegmentedControl, SegmentedOption } from '../../../components/SegmentedControl';
+import { HealthStatusContent } from '../../../components/HealthStatusContent';
+import { FitnessPlanContent } from '../../../components/FitnessPlanContent';
 
 type HubTabKey = 'track' | 'pchs' | 'plan';
 type InsightSectionKey = 'summary' | 'heart' | 'goals' | 'workouts';
@@ -84,13 +86,6 @@ export default function PatientFitnessTrack() {
 
   const maxHR = 125;
 
-  // Keep Hub segment synced to Fitness Track whenever screen regains focus
-  useFocusEffect(
-    useCallback(() => {
-      setHubTab('track');
-    }, [])
-  );
-
   useEffect(() => {
     if (isTracking) {
       setTrackingToggleSide('left');
@@ -115,14 +110,17 @@ export default function PatientFitnessTrack() {
     }
   }, [isTracking, permissionStatus]);
 
+  // Switch page view in-place while preserving the /patient/hub/fitnesstrack URL
   const handleHubTabSelect = (key: HubTabKey) => {
     setHubTab(key);
-    if (key === 'pchs') {
-      setTimeout(() => router.push('/patient/hub/pchs'), 140);
-    } else if (key === 'plan') {
-      setTimeout(() => router.push('/patient/hub/fitnessplan'), 140);
-    }
   };
+
+  const activeHeaderTitle =
+    hubTab === 'pchs'
+      ? 'Current Health Status'
+      : hubTab === 'plan'
+        ? 'Fitness Plan'
+        : 'Fitness Track';
 
   const handleTrackingToggleChange = (side: ToggleSide) => {
     setTrackingToggleSide(side);
@@ -173,7 +171,7 @@ export default function PatientFitnessTrack() {
             </TouchableOpacity>
 
             <View style={styles.headerCenterTitle}>
-              <Text style={styles.headerTitle}>Fitness Track</Text>
+              <Text style={styles.headerTitle}>{activeHeaderTitle}</Text>
               <Text style={styles.headerSubtitle}>MediTrack Patient Hub</Text>
             </View>
 
@@ -201,8 +199,14 @@ export default function PatientFitnessTrack() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.centerContainer}>
-          {/* Activity Insights Segmented Bar (Activity Summary | Heart Rate | Goals | Workouts) */}
-          <View style={styles.insightsBar}>
+          {hubTab === 'pchs' ? (
+            <HealthStatusContent />
+          ) : hubTab === 'plan' ? (
+            <FitnessPlanContent />
+          ) : (
+            <>
+              {/* Activity Insights Segmented Bar (Activity Summary | Heart Rate | Goals | Workouts) */}
+              <View style={styles.insightsBar}>
             <Text style={styles.insightsLabel}>ACTIVITY INSIGHTS</Text>
             <SegmentedControl
               options={INSIGHT_OPTIONS}
@@ -456,6 +460,8 @@ export default function PatientFitnessTrack() {
                 ))}
               </View>
             </View>
+          )}
+            </>
           )}
 
           <View style={{ height: 40 }} />
