@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { migrateLocalToCloud, pushAdminTableToSupabase } from '../db/db';
 import { getCacheStats, invalidateLoginCache } from '../services/cacheService';
 import { clearSecureSession, getSecurityShieldStats, verifySecureSession } from '../services/securityService';
+import { clearAdminRouteAccess, grantAdminRouteAccess } from '../utils/adminRouteGuard';
 
 export default function AdminPage() {
   const router = useRouter();
@@ -36,6 +37,7 @@ export default function AdminPage() {
   }, []);
 
   const handleLogout = async () => {
+    clearAdminRouteAccess();
     await clearSecureSession('admin');
     await invalidateLoginCache('admin');
     await AsyncStorage.removeItem('admin_session');
@@ -116,7 +118,10 @@ export default function AdminPage() {
         <View style={styles.actionContainer}>
           <TouchableOpacity 
             style={styles.actionButton} 
-            onPress={() => router.push('/Doctors-list')}
+            onPress={() => {
+              grantAdminRouteAccess('/Doctors-list');
+              router.push('/Doctors-list');
+            }}
             activeOpacity={0.8}
           >
             <View style={styles.iconCircle}>
@@ -127,7 +132,10 @@ export default function AdminPage() {
 
           <TouchableOpacity 
             style={styles.actionButton} 
-            onPress={() => router.push('/patient-records')}
+            onPress={() => {
+              grantAdminRouteAccess('/patient-records');
+              router.push('/patient-records');
+            }}
             activeOpacity={0.8}
           >
             <View style={styles.iconCircle}>
@@ -138,7 +146,10 @@ export default function AdminPage() {
 
           <TouchableOpacity 
             style={[styles.actionButton, { borderColor: '#BEE3F8' }]} 
-            onPress={() => router.push('/appointments-list')}
+            onPress={() => {
+              grantAdminRouteAccess('/appointments-list');
+              router.push('/appointments-list');
+            }}
             activeOpacity={0.8}
           >
             <View style={[styles.iconCircle, { backgroundColor: '#EBF8FF' }]}>

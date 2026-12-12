@@ -1,4 +1,4 @@
-﻿const { spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -23,7 +23,16 @@ if (fs.existsSync(NODE_MODULES_PATH)) {
   if (fs.existsSync(VENDOR_PATH)) {
     fs.rmSync(VENDOR_PATH, { recursive: true, force: true });
   }
-  fs.renameSync(NODE_MODULES_PATH, VENDOR_PATH);
+  try {
+    fs.renameSync(NODE_MODULES_PATH, VENDOR_PATH);
+  } catch (err) {
+    if (err && (err.code === 'EPERM' || err.code === 'EBUSY')) {
+      fs.cpSync(NODE_MODULES_PATH, VENDOR_PATH, { recursive: true, force: true });
+      fs.rmSync(NODE_MODULES_PATH, { recursive: true, force: true });
+    } else {
+      throw err;
+    }
+  }
 
   // 3. Update all JS files to point to 'vendor' instead of 'node_modules'
   const jsDir = path.join(DIST_DIR, '_expo', 'static', 'js', 'web');
@@ -42,10 +51,10 @@ if (fs.existsSync(NODE_MODULES_PATH)) {
   }
 }
 
-// 3.5 Inject hardened Web security meta tags into index.html before creating 200.html
+// 3.5 Inject hardened Web security meta tags & direct-URL admin redirect guard into index.html before creating 200.html
 const indexHtmlPath = path.join(DIST_DIR, 'index.html');
 if (fs.existsSync(indexHtmlPath)) {
-  console.log('🛡️ Injecting Web Security Shield meta policies into index.html...');
+  console.log('🛡️ Injecting Web Security Shield meta policies & direct-URL redirect guard into index.html...');
   let html = fs.readFileSync(indexHtmlPath, 'utf8');
   const securityMeta = [
     '<meta name="referrer" content="strict-origin-when-cross-origin" />',
@@ -54,8 +63,15 @@ if (fs.existsSync(indexHtmlPath)) {
   ].join('\n    ');
   if (!html.includes('Content-Security-Policy') && html.includes('</head>')) {
     html = html.replace('</head>', `    ${securityMeta}\n  </head>`);
-    fs.writeFileSync(indexHtmlPath, html, 'utf8');
   }
+
+  // Instant pre-React redirect when user enters /patient-records or /appointments-list directly in browser URL bar
+  const directUrlGuardScript = `<script>(function(){try{var p=(window.location.pathname||'/').replace(/\\/+$/,'').toLowerCase()||'/';if(p==='/patient-records'){window.location.replace('/admin-login?redirect=%2Fpatient-records&reason=admin_required');}else if(p==='/appointments-list'){window.location.replace('/admin-login?redirect=%2Fappointments-list&reason=admin_required');}}catch(e){}})();</script>`;
+  if (!html.includes('redirect=%2Fpatient-records') && html.includes('</head>')) {
+    html = html.replace('</head>', `    ${directUrlGuardScript}\n  </head>`);
+  }
+
+  fs.writeFileSync(indexHtmlPath, html, 'utf8');
 }
 
 // 4. Create 200.html for SPA routing

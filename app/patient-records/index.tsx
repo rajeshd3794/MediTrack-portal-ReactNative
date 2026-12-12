@@ -1,18 +1,68 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Platform, Modal, Pressable, TextInput, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
+import Head from 'expo-router/head';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { getPatientByUsername, updatePatientAppointment, getAllPatients, Patient, updatePatient } from '../../db/db';
+import { verifySecureSession } from '../../services/securityService';
+import { hasAdminRouteAccess } from '../../utils/adminRouteGuard';
 
 export default function PatientRecordsIndex() {
   const router = useRouter();
+  const [isAuthorized, setIsAuthorized] = useState(false);
   const [allPatients, setAllPatients] = useState<Patient[]>([]);
   const [loading, setLoading] = useState(false);
   const [initialSync, setInitialSync] = useState(true);
   const [editingRowId, setEditingRowId] = useState<string | number | null>(null);
   const [rowForm, setRowForm] = useState<Partial<Patient>>({});
+
+  // Strict Admin Auth & Direct-URL Guard:
+  // Never fetch or display /patient-records on direct browser URL access or without an active Admin session.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const redirectToAdminLogin = () => {
+        if (!active) return;
+        setIsAuthorized(false);
+        router.replace({
+          pathname: '/admin-login',
+          params: { redirect: '/patient-records', reason: 'admin_required' },
+        });
+      };
+
+      const checkAdminAccess = async () => {
+        try {
+          if (Platform.OS === 'web' && !hasAdminRouteAccess('/patient-records')) {
+            redirectToAdminLogin();
+            return;
+          }
+
+          const secureCheck = await verifySecureSession('admin');
+          const webSession =
+            Platform.OS === 'web' && typeof window !== 'undefined'
+              ? window.localStorage.getItem('admin_session')
+              : null;
+          const asyncSession = await AsyncStorage.getItem('admin_session');
+
+          if (!secureCheck.valid && !webSession && !asyncSession) {
+            redirectToAdminLogin();
+            return;
+          }
+
+          if (active) setIsAuthorized(true);
+        } catch {
+          redirectToAdminLogin();
+        }
+      };
+
+      checkAdminAccess();
+      return () => {
+        active = false;
+      };
+    }, [router])
+  );
 
   const fetchData = useCallback(async (isSilent = false) => {
     if (!isSilent) setLoading(true);
@@ -38,16 +88,12 @@ export default function PatientRecordsIndex() {
     }
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      fetchData(allPatients.length > 0);
-    }, [fetchData])
-  );
-
   useEffect(() => {
+    if (!isAuthorized) return;
+    fetchData(allPatients.length > 0);
     const interval = setInterval(() => fetchData(true), 30000); // 30s background sync
     return () => clearInterval(interval);
-  }, [fetchData]);
+  }, [isAuthorized, fetchData]);
 
   const handleStartEdit = (p: Patient) => {
     setEditingRowId(p.username);
@@ -84,9 +130,16 @@ export default function PatientRecordsIndex() {
     }
   };
 
+  if (!isAuthorized) {
+    return null;
+  }
+
   if (initialSync && allPatients.length === 0) {
     return (
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <Head>
+          <meta name="robots" content="noindex, nofollow" />
+        </Head>
         <Text style={{ fontSize: 16, color: '#4A5568', fontWeight: '600' }}>Synchronizing Cloud Records...</Text>
       </View>
     );
@@ -94,6 +147,9 @@ export default function PatientRecordsIndex() {
 
   return (
     <SafeAreaView style={styles.container}>
+      <Head>
+        <meta name="robots" content="noindex, nofollow" />
+      </Head>
       <StatusBar style="dark" />
       
       <View style={styles.header}>
