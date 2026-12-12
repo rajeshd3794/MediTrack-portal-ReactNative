@@ -29,6 +29,7 @@ import {
   detectSecurityThreat,
   recordFailedLoginAttempt,
 } from '../services/securityService';
+import { grantAdminRouteAccess, isProtectedAdminRoute } from '../utils/adminRouteGuard';
 
 type AdminAuthMode = 'login' | 'register';
 const USERNAME_REGEX = /^[a-z0-9._-]{3,}$/;
@@ -42,7 +43,16 @@ export default function AdminLogin() {
     mode?: string;
   }>();
 
-  const isDoctorsListRedirect = params.redirect === '/Doctors-list' || params.reason === 'admin_required';
+  const protectedRedirectNotice =
+    params.redirect === '/patient-records'
+      ? '🔒 Admin login is required to view the Patient Records page.'
+      : params.redirect === '/appointments-list'
+        ? '🔒 Admin login is required to view the Appointments List page.'
+        : params.redirect === '/Doctors-list'
+          ? '🔒 Admin login is required to view the Doctors List page.'
+          : params.reason === 'admin_required'
+            ? '🔒 Admin login is required to access this protected page.'
+            : '';
   const initialMode: AdminAuthMode =
     params.mode === 'register' || params.mode === 'signup' ? 'register' : 'login';
 
@@ -273,8 +283,9 @@ export default function AdminLogin() {
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
           window.localStorage.setItem('admin_session', sessionValue);
         }
-        if (params.redirect === '/Doctors-list') {
-          router.replace('/Doctors-list');
+        if (isProtectedAdminRoute(params.redirect)) {
+          grantAdminRouteAccess(params.redirect);
+          router.replace(params.redirect);
         } else {
           router.push('/admin');
         }
@@ -436,9 +447,9 @@ export default function AdminLogin() {
             {authMode === 'login' ? (
               <View style={styles.form}>
                 {successNotice ? <Text style={styles.successText}>{successNotice}</Text> : null}
-                {isDoctorsListRedirect ? (
+                {protectedRedirectNotice ? (
                   <Text style={styles.noticeText}>
-                    🔒 Admin login is required to view the Doctors List page.
+                    {protectedRedirectNotice}
                   </Text>
                 ) : null}
                 {error ? <Text style={styles.errorText}>{error}</Text> : null}

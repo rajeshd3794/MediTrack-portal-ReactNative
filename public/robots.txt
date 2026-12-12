@@ -1,3 +1,8 @@
 User-agent: *
 Allow: /
+Disallow: /patient-records
+Disallow: /patient-records/
+Disallow: /appointments-list
+Disallow: /Doctors-list
+Disallow: /admin
 Sitemap: https://meditrack-portal.surge.sh/sitemap.xml

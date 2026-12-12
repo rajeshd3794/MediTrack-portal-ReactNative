@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   View, 
   Text, 
@@ -12,13 +12,18 @@ import {
   Modal,
   TextInput
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
+import Head from 'expo-router/head';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllAppointments, deleteAppointment, updateAppointment, Appointment } from '../db/db';
 import { Ionicons } from '@expo/vector-icons';
+import { verifySecureSession } from '../services/securityService';
+import { hasAdminRouteAccess } from '../utils/adminRouteGuard';
 
 export default function AppointmentsList() {
   const router = useRouter();
+  const [isAuthorized, setIsAuthorized] = useState(false);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -27,6 +32,52 @@ export default function AppointmentsList() {
   const [selectedAppt, setSelectedAppt] = useState<Appointment | null>(null);
   const [editDate, setEditDate] = useState('');
   const [editStatus, setEditStatus] = useState('');
+
+  // Strict Admin Auth & Direct-URL Guard:
+  // Never fetch or display /appointments-list on direct browser URL access or without an active Admin session.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const redirectToAdminLogin = () => {
+        if (!active) return;
+        setIsAuthorized(false);
+        router.replace({
+          pathname: '/admin-login',
+          params: { redirect: '/appointments-list', reason: 'admin_required' },
+        });
+      };
+
+      const checkAdminAccess = async () => {
+        try {
+          if (Platform.OS === 'web' && !hasAdminRouteAccess('/appointments-list')) {
+            redirectToAdminLogin();
+            return;
+          }
+
+          const secureCheck = await verifySecureSession('admin');
+          const webSession =
+            Platform.OS === 'web' && typeof window !== 'undefined'
+              ? window.localStorage.getItem('admin_session')
+              : null;
+          const asyncSession = await AsyncStorage.getItem('admin_session');
+
+          if (!secureCheck.valid && !webSession && !asyncSession) {
+            redirectToAdminLogin();
+            return;
+          }
+
+          if (active) setIsAuthorized(true);
+        } catch {
+          redirectToAdminLogin();
+        }
+      };
+
+      checkAdminAccess();
+      return () => {
+        active = false;
+      };
+    }, [router])
+  );
 
   const fetchAppointments = async () => {
     setLoading(true);
@@ -42,8 +93,9 @@ export default function AppointmentsList() {
   };
 
   useEffect(() => {
+    if (!isAuthorized) return;
     fetchAppointments();
-  }, []);
+  }, [isAuthorized]);
 
   const handleDelete = (id: string | number) => {
     Alert.alert(
@@ -99,8 +151,15 @@ export default function AppointmentsList() {
     }
   };
 
+  if (!isAuthorized) {
+    return null;
+  }
+
   return (
     <SafeAreaView style={styles.container}>
+      <Head>
+        <meta name="robots" content="noindex, nofollow" />
+      </Head>
       <StatusBar style="dark" />
       
       {/* Header */}
